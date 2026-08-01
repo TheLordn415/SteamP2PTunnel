@@ -1,0 +1,27 @@
+# Local SDK and dependency installations
+/steamworks_sdk/
+/vcpkg_installed/
+
+# Build and distribution artifacts
+/build/
+/out/
+/dist/
+/Testing/
+/compile_commands.json
+
+# Runtime-generated files
+/logs/
+/config.json
+/steam_appid.txt
+
+# Visual Studio and CMake user state
+/.vs/
+/CMakeUserPresets.json
+*.user
+*.suo
+*.VC.db
+*.VC.VC.opendb
+
+# Operating system metadata
+Thumbs.db
+Desktop.ini
