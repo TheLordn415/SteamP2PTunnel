@@ -29,6 +29,8 @@ configure_file(
 add_library(steam_tunnel_core STATIC
     src/cli.cpp
     src/config.cpp
+    src/tcp_connector.cpp
+    src/tcp_server.cpp
     src/tunnel_protocol.cpp
 )
 
@@ -98,6 +100,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/cli_tests.cpp
         tests/config_tests.cpp
         tests/lobby_metadata_tests.cpp
+        tests/tcp_tests.cpp
         tests/tunnel_protocol_tests.cpp
     )
     target_link_libraries(steam_tunnel_unit_tests
