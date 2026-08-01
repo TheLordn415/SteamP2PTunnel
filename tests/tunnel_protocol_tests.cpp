@@ -83,3 +83,12 @@ TEST_CASE("Malformed frame length is rejected") {
 
     REQUIRE_THROWS_AS(steam_tunnel::TunnelProtocol::deserialize(wire), steam_tunnel::ProtocolError);
 }
+
+TEST_CASE("Incompatible wire protocol version is rejected") {
+    const steam_tunnel::Frame frame =
+        steam_tunnel::TunnelProtocol::make_handshake_request(sample_request());
+    std::vector<std::byte> wire = steam_tunnel::TunnelProtocol::serialize(frame);
+    wire.front() = std::byte{steam_tunnel::TunnelProtocol::version + 1U};
+
+    REQUIRE_THROWS_AS(steam_tunnel::TunnelProtocol::deserialize(wire), steam_tunnel::ProtocolError);
+}

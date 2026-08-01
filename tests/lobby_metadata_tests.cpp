@@ -39,6 +39,18 @@ TEST_CASE("Foreign project metadata is rejected") {
     REQUIRE_FALSE(result.valid);
 }
 
+TEST_CASE("Incompatible application version metadata is rejected") {
+    steam_tunnel::LobbyMetadata actual = valid_metadata();
+    const steam_tunnel::LobbyMetadata expected = actual;
+    actual.application_version = "0.2.0";
+
+    const steam_tunnel::MetadataValidationResult result =
+        steam_tunnel::validate_lobby_metadata(actual, expected);
+
+    REQUIRE_FALSE(result.valid);
+    REQUIRE(result.error == "Lobby application_version is incompatible");
+}
+
 TEST_CASE("Mismatched nonce is rejected") {
     steam_tunnel::LobbyMetadata actual = valid_metadata();
     const steam_tunnel::LobbyMetadata expected = actual;
