@@ -11,6 +11,7 @@
 #include <exception>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace steam_tunnel {
@@ -28,6 +29,10 @@ constexpr auto heartbeat_interval = std::chrono::seconds{15};
 constexpr auto health_check_interval = std::chrono::seconds{1};
 constexpr auto aggregation_delay = std::chrono::milliseconds{2};
 constexpr auto backpressure_poll_interval = std::chrono::milliseconds{10};
+
+std::string portable_error_message(const std::string_view context, const std::error_code& error) {
+    return std::string{context} + " (error " + std::to_string(error.value()) + ')';
+}
 
 } // namespace
 
@@ -187,7 +192,6 @@ void TunnelSession::handle_handshake_request(const Frame& frame) {
     }
 
     update_state(SessionState::handshaking, "Opening Minecraft Server connection");
-    start_handshake_timeout();
     begin_host_backend_connect();
 }
 
@@ -258,8 +262,9 @@ void TunnelSession::begin_host_backend_connect() {
                 self->handshake_timer_.cancel(ignored);
                 if (result.error || !result.socket) {
                     const std::string message =
-                        result.error ? "Minecraft Server unavailable: " + result.error.message()
-                                     : "Minecraft Server connection returned no socket";
+                        result.error
+                            ? portable_error_message("Minecraft Server unavailable", result.error)
+                            : "Minecraft Server connection returned no socket";
                     static_cast<void>(self->send_frame(TunnelProtocol::make_handshake_response(
                         0U, HandshakeResponse{
                                 .result_code = backend_unavailable,
@@ -343,7 +348,7 @@ void TunnelSession::on_tcp_read(const std::error_code& error, const std::size_t 
             flush_aggregate();
             close_stream(close_normal, "TCP stream closed", true);
         } else {
-            close_stream(close_io_error, "TCP read failed: " + error.message(), true);
+            close_stream(close_io_error, portable_error_message("TCP read failed", error), true);
         }
         return;
     }
@@ -424,23 +429,24 @@ void TunnelSession::begin_tcp_write() {
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     asio::async_write(
         *tcp_socket_, asio::buffer(*buffer),
-        asio::bind_executor(strand_, [self, buffer](const std::error_code& error,
-                                                    const std::size_t transferred) {
-            self->write_in_progress_ = false;
-            if (!self->tcp_write_queue_.empty() && self->tcp_write_queue_.front() == buffer) {
-                self->tcp_write_queue_bytes_ -= buffer->size();
-                self->tcp_write_queue_.pop_front();
-            }
-            if (self->state_ != SessionState::active) {
-                return;
-            }
-            if (error) {
-                self->close_stream(close_io_error, "TCP write failed: " + error.message(), true);
-                return;
-            }
-            self->steam_to_tcp_bytes_.fetch_add(transferred, std::memory_order_relaxed);
-            self->begin_tcp_write();
-        }));
+        asio::bind_executor(
+            strand_, [self, buffer](const std::error_code& error, const std::size_t transferred) {
+                self->write_in_progress_ = false;
+                if (!self->tcp_write_queue_.empty() && self->tcp_write_queue_.front() == buffer) {
+                    self->tcp_write_queue_bytes_ -= buffer->size();
+                    self->tcp_write_queue_.pop_front();
+                }
+                if (self->state_ != SessionState::active) {
+                    return;
+                }
+                if (error) {
+                    self->close_stream(close_io_error,
+                                       portable_error_message("TCP write failed", error), true);
+                    return;
+                }
+                self->steam_to_tcp_bytes_.fetch_add(transferred, std::memory_order_relaxed);
+                self->begin_tcp_write();
+            }));
 }
 
 void TunnelSession::start_handshake_timeout() {
