@@ -134,39 +134,55 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/config_tests.cpp
         tests/lobby_metadata_tests.cpp
         tests/session_nonce_tests.cpp
-        tests/tcp_tests.cpp
         tests/tunnel_protocol_tests.cpp
+    )
+    add_executable(steam_tunnel_integration_tests
+        tests/tcp_tests.cpp
         tests/tunnel_session_tests.cpp
     )
-    target_link_libraries(steam_tunnel_unit_tests
-        PRIVATE
-            steam_tunnel_core
-            steam_tunnel_steam
-            Catch2::Catch2WithMain
-    )
 
-    if(MSVC)
-        target_compile_options(steam_tunnel_unit_tests PRIVATE /W4 /permissive- /utf-8)
-        set_property(
-            TARGET steam_tunnel_unit_tests
-            PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    function(configure_steam_tunnel_test target_name)
+        target_link_libraries(${target_name}
+            PRIVATE
+                steam_tunnel_core
+                steam_tunnel_steam
+                Catch2::Catch2WithMain
         )
-    else()
-        target_compile_options(steam_tunnel_unit_tests PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
 
-    add_custom_command(TARGET steam_tunnel_unit_tests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:Steamworks::Steamworks>"
-            "$<TARGET_FILE_DIR:steam_tunnel_unit_tests>"
-        VERBATIM
-    )
+        if(MSVC)
+            target_compile_options(${target_name} PRIVATE /W4 /permissive- /utf-8)
+            set_property(
+                TARGET ${target_name}
+                PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            )
+        else()
+            target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:Steamworks::Steamworks>"
+                "$<TARGET_FILE_DIR:${target_name}>"
+            VERBATIM
+        )
+    endfunction()
+
+    configure_steam_tunnel_test(steam_tunnel_unit_tests)
+    configure_steam_tunnel_test(steam_tunnel_integration_tests)
 
     include(Catch)
-    catch_discover_tests(steam_tunnel_unit_tests)
+    catch_discover_tests(steam_tunnel_unit_tests
+        TEST_PREFIX "unit: "
+        PROPERTIES LABELS "unit"
+    )
+    catch_discover_tests(steam_tunnel_integration_tests
+        TEST_PREFIX "integration: "
+        PROPERTIES LABELS "integration"
+    )
 
     add_test(NAME application_version COMMAND steam-tunnel version)
     set_tests_properties(application_version PROPERTIES
+        LABELS "smoke"
         PASS_REGULAR_EXPRESSION "Steam P2P Tunnel 0.1.0"
     )
 endif()
