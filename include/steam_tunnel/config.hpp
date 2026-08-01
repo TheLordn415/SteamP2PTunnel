@@ -1,0 +1,58 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace steam_tunnel {
+
+/** @brief Runtime settings loaded from config.json and CLI overrides. */
+struct AppConfig {
+    std::uint32_t steam_app_id{480};
+    std::string expected_project_id{"steam-network-lobby"};
+    std::string lobby_type{"friends_only"};
+    std::string minecraft_host{"127.0.0.1"};
+    std::uint16_t minecraft_port{25565};
+    std::string client_bind_host{"127.0.0.1"};
+    std::uint16_t client_port_range_start{25566};
+    std::uint16_t client_port_range_end{25600};
+    std::uint8_t max_clients{8};
+    std::uint16_t steam_virtual_port{0};
+    std::uint32_t handshake_timeout_seconds{10};
+    std::uint32_t idle_timeout_seconds{60};
+    std::uint64_t send_queue_limit_bytes{4ULL * 1024ULL * 1024ULL};
+    std::string log_level{"info"};
+};
+
+/** @brief Reports invalid or unreadable application configuration. */
+class ConfigError final : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+};
+
+/**
+ * @brief Parses application configuration from a JSON document.
+ * @param text JSON document contents.
+ * @return Validated configuration, with defaults for omitted fields.
+ * @throws ConfigError if the document or a setting is invalid.
+ */
+[[nodiscard]] AppConfig parse_config(std::string_view text);
+
+/**
+ * @brief Loads application configuration from disk.
+ * @param path Configuration path. A missing file selects safe defaults.
+ * @return Validated application configuration.
+ * @throws ConfigError if an existing file cannot be parsed or validated.
+ */
+[[nodiscard]] AppConfig load_config(const std::filesystem::path& path);
+
+/**
+ * @brief Validates all configuration invariants.
+ * @param config Configuration to validate.
+ * @throws ConfigError if an invariant is violated.
+ */
+void validate_config(const AppConfig& config);
+
+} // namespace steam_tunnel

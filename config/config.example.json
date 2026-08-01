@@ -1,0 +1,16 @@
+{
+  "steam_app_id": 480,
+  "expected_project_id": "steam-network-lobby",
+  "lobby_type": "friends_only",
+  "minecraft_host": "127.0.0.1",
+  "minecraft_port": 25565,
+  "client_bind_host": "127.0.0.1",
+  "client_port_range_start": 25566,
+  "client_port_range_end": 25600,
+  "max_clients": 8,
+  "steam_virtual_port": 0,
+  "handshake_timeout_seconds": 10,
+  "idle_timeout_seconds": 60,
+  "send_queue_limit_bytes": 4194304,
+  "log_level": "info"
+}

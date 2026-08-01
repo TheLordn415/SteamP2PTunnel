@@ -1,0 +1,205 @@
+#include "steam_tunnel/config.hpp"
+#include "steam_tunnel/tunnel_protocol.hpp"
+
+#include <asio/ip/address.hpp>
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <fstream>
+#include <limits>
+#include <set>
+#include <sstream>
+#include <system_error>
+
+namespace steam_tunnel {
+namespace {
+
+using Json = nlohmann::json;
+
+constexpr std::array<std::string_view, 13> allowed_keys{
+    "steam_app_id",
+    "expected_project_id",
+    "lobby_type",
+    "minecraft_host",
+    "minecraft_port",
+    "client_bind_host",
+    "client_port_range_start",
+    "client_port_range_end",
+    "max_clients",
+    "steam_virtual_port",
+    "handshake_timeout_seconds",
+    "idle_timeout_seconds",
+    "send_queue_limit_bytes",
+};
+
+bool is_allowed_key(const std::string_view key) {
+    if (key == "log_level") {
+        return true;
+    }
+    for (const std::string_view allowed : allowed_keys) {
+        if (allowed == key) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <typename Target>
+Target read_unsigned(const Json& object, const char* key, const Target current) {
+    if (!object.contains(key)) {
+        return current;
+    }
+    if (!object.at(key).is_number_unsigned() && !object.at(key).is_number_integer()) {
+        throw ConfigError(std::string{key} + " must be an integer");
+    }
+
+    const std::int64_t value = object.at(key).get<std::int64_t>();
+    if (value < 0 || static_cast<std::uint64_t>(value) > std::numeric_limits<Target>::max()) {
+        throw ConfigError(std::string{key} + " is out of range");
+    }
+    return static_cast<Target>(value);
+}
+
+std::string read_string(const Json& object, const char* key, std::string current) {
+    if (!object.contains(key)) {
+        return current;
+    }
+    if (!object.at(key).is_string()) {
+        throw ConfigError(std::string{key} + " must be a string");
+    }
+    return object.at(key).get<std::string>();
+}
+
+void validate_minecraft_host(const std::string& host) {
+    if (host.empty()) {
+        throw ConfigError("minecraft_host must not be empty");
+    }
+    for (const unsigned char character : host) {
+        if (character <= 0x20U || character == 0x7FU) {
+            throw ConfigError("minecraft_host contains whitespace or control characters");
+        }
+    }
+
+    std::error_code error;
+    const asio::ip::address address = asio::ip::make_address(host, error);
+    if (error) {
+        return;
+    }
+    if (address.is_unspecified() || address.is_multicast()) {
+        throw ConfigError("minecraft_host must be a unicast destination");
+    }
+    if (address.is_v4() && address.to_v4() == asio::ip::address_v4::broadcast()) {
+        throw ConfigError("minecraft_host must not be the broadcast address");
+    }
+}
+
+} // namespace
+
+AppConfig parse_config(const std::string_view text) {
+    Json object;
+    try {
+        object = Json::parse(text);
+    } catch (const Json::exception& error) {
+        throw ConfigError(std::string{"Invalid JSON: "} + error.what());
+    }
+
+    if (!object.is_object()) {
+        throw ConfigError("Configuration root must be a JSON object");
+    }
+    for (auto iterator = object.begin(); iterator != object.end(); ++iterator) {
+        if (!is_allowed_key(iterator.key())) {
+            throw ConfigError("Unknown configuration key: " + iterator.key());
+        }
+    }
+
+    AppConfig config;
+    config.steam_app_id = read_unsigned(object, "steam_app_id", config.steam_app_id);
+    config.expected_project_id =
+        read_string(object, "expected_project_id", std::move(config.expected_project_id));
+    config.lobby_type = read_string(object, "lobby_type", std::move(config.lobby_type));
+    config.minecraft_host = read_string(object, "minecraft_host", std::move(config.minecraft_host));
+    config.minecraft_port = read_unsigned(object, "minecraft_port", config.minecraft_port);
+    config.client_bind_host =
+        read_string(object, "client_bind_host", std::move(config.client_bind_host));
+    config.client_port_range_start =
+        read_unsigned(object, "client_port_range_start", config.client_port_range_start);
+    config.client_port_range_end =
+        read_unsigned(object, "client_port_range_end", config.client_port_range_end);
+    config.max_clients = read_unsigned(object, "max_clients", config.max_clients);
+    config.steam_virtual_port =
+        read_unsigned(object, "steam_virtual_port", config.steam_virtual_port);
+    config.handshake_timeout_seconds =
+        read_unsigned(object, "handshake_timeout_seconds", config.handshake_timeout_seconds);
+    config.idle_timeout_seconds =
+        read_unsigned(object, "idle_timeout_seconds", config.idle_timeout_seconds);
+    config.send_queue_limit_bytes =
+        read_unsigned(object, "send_queue_limit_bytes", config.send_queue_limit_bytes);
+    config.log_level = read_string(object, "log_level", std::move(config.log_level));
+
+    validate_config(config);
+    return config;
+}
+
+AppConfig load_config(const std::filesystem::path& path) {
+    std::error_code error;
+    if (!std::filesystem::exists(path, error)) {
+        if (error) {
+            throw ConfigError("Cannot inspect configuration path: " + error.message());
+        }
+        return AppConfig{};
+    }
+
+    std::ifstream input{path, std::ios::binary};
+    if (!input) {
+        throw ConfigError("Cannot open configuration file: " + path.string());
+    }
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    if (!input.good() && !input.eof()) {
+        throw ConfigError("Cannot read configuration file: " + path.string());
+    }
+    return parse_config(contents.str());
+}
+
+void validate_config(const AppConfig& config) {
+    if (config.steam_app_id != 480U) {
+        throw ConfigError("steam_app_id must be 480 for the Spacewar prototype");
+    }
+    if (config.expected_project_id != "steam-network-lobby") {
+        throw ConfigError("expected_project_id must be steam-network-lobby");
+    }
+    if (config.lobby_type != "friends_only") {
+        throw ConfigError("lobby_type must be friends_only in version 0.1.0");
+    }
+    validate_minecraft_host(config.minecraft_host);
+    if (config.minecraft_port == 0U) {
+        throw ConfigError("minecraft_port must be between 1 and 65535");
+    }
+    if (config.client_bind_host != "127.0.0.1") {
+        throw ConfigError("client_bind_host must be 127.0.0.1 in version 0.1.0");
+    }
+    if (config.client_port_range_start == 0U ||
+        config.client_port_range_start > config.client_port_range_end) {
+        throw ConfigError("client port range is invalid");
+    }
+    if (config.max_clients == 0U || config.max_clients > 8U) {
+        throw ConfigError("max_clients must be between 1 and 8");
+    }
+    if (config.handshake_timeout_seconds == 0U) {
+        throw ConfigError("handshake_timeout_seconds must be positive");
+    }
+    if (config.idle_timeout_seconds < config.handshake_timeout_seconds) {
+        throw ConfigError("idle_timeout_seconds must not be shorter than the handshake timeout");
+    }
+    if (config.send_queue_limit_bytes < TunnelProtocol::max_data_payload_size) {
+        throw ConfigError("send_queue_limit_bytes must hold at least one maximum data frame");
+    }
+
+    static const std::set<std::string, std::less<>> valid_log_levels{
+        "trace", "debug", "info", "warning", "error", "critical"};
+    if (!valid_log_levels.contains(config.log_level)) {
+        throw ConfigError("log_level is invalid");
+    }
+}
+
+} // namespace steam_tunnel

@@ -1,0 +1,13 @@
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+namespace steam_tunnel {
+
+inline constexpr std::uint16_t application_version_major = @PROJECT_VERSION_MAJOR @;
+inline constexpr std::uint16_t application_version_minor = @PROJECT_VERSION_MINOR @;
+inline constexpr std::uint16_t application_version_patch = @PROJECT_VERSION_PATCH @;
+inline constexpr std::string_view application_version = "@PROJECT_VERSION@";
+
+} // namespace steam_tunnel
