@@ -1,0 +1,98 @@
+#include "steam_tunnel/steam_runtime.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <utility>
+
+namespace steam_tunnel {
+
+SteamRuntime::SteamRuntime(const std::filesystem::path& app_id_file,
+                           const std::uint32_t expected_app_id) {
+    validate_app_id_file(app_id_file, expected_app_id);
+    if (!SteamAPI_Init()) {
+        throw SteamRuntimeError(
+            "SteamAPI_Init failed. Ensure Steam is running and the user is signed in.");
+    }
+
+    initialized_ = true;
+    try {
+        if (SteamUtils() == nullptr || SteamUser() == nullptr ||
+            SteamNetworkingSockets() == nullptr || SteamNetworkingUtils() == nullptr) {
+            throw SteamRuntimeError("Steamworks returned an unavailable required interface");
+        }
+        app_id_ = SteamUtils()->GetAppID();
+        if (app_id_ != expected_app_id) {
+            throw SteamRuntimeError("Steam runtime AppID does not match steam_appid.txt");
+        }
+        if (!SteamUser()->BLoggedOn()) {
+            throw SteamRuntimeError("Steam user is not logged on");
+        }
+        current_user_id_ = SteamUser()->GetSteamID().ConvertToUint64();
+        if (current_user_id_ == 0U) {
+            throw SteamRuntimeError("Steam returned an invalid local SteamID");
+        }
+
+        SteamNetworkingUtils()->InitRelayNetworkAccess();
+        lobby_join_callback_.Register(this, &SteamRuntime::on_lobby_join_requested);
+    } catch (...) {
+        SteamAPI_Shutdown();
+        initialized_ = false;
+        throw;
+    }
+}
+
+SteamRuntime::~SteamRuntime() {
+    if (!initialized_) {
+        return;
+    }
+    lobby_join_callback_.Unregister();
+    SteamAPI_Shutdown();
+}
+
+void SteamRuntime::run_callbacks() const {
+    if (!initialized_) {
+        throw SteamRuntimeError("Steamworks runtime is not initialized");
+    }
+    SteamAPI_RunCallbacks();
+}
+
+std::uint64_t SteamRuntime::current_user_id() const noexcept { return current_user_id_; }
+
+std::uint32_t SteamRuntime::app_id() const noexcept { return app_id_; }
+
+void SteamRuntime::set_lobby_join_handler(LobbyJoinHandler handler) {
+    lobby_join_handler_ = std::move(handler);
+}
+
+void SteamRuntime::on_lobby_join_requested(GameLobbyJoinRequested_t* event) {
+    if (event != nullptr && lobby_join_handler_) {
+        lobby_join_handler_(event->m_steamIDLobby.ConvertToUint64());
+    }
+}
+
+void SteamRuntime::validate_app_id_file(const std::filesystem::path& path,
+                                        const std::uint32_t expected_app_id) {
+    std::ifstream input{path, std::ios::binary};
+    if (!input) {
+        throw SteamRuntimeError("steam_appid.txt is missing or unreadable: " + path.string());
+    }
+
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    const std::string contents_value = contents.str();
+    const auto first = std::ranges::find_if_not(
+        contents_value, [](const unsigned char character) { return std::isspace(character) != 0; });
+    const auto last = std::ranges::find_if_not(
+        contents_value.rbegin(), contents_value.rend(),
+        [](const unsigned char character) { return std::isspace(character) != 0; });
+    const std::string value =
+        first == contents_value.end() ? std::string{} : std::string{first, last.base()};
+    if (value != std::to_string(expected_app_id)) {
+        throw SteamRuntimeError("steam_appid.txt must contain only the expected AppID");
+    }
+}
+
+} // namespace steam_tunnel

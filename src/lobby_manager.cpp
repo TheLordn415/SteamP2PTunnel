@@ -1,0 +1,272 @@
+#include "steam_tunnel/lobby_manager.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <limits>
+#include <ranges>
+#include <string_view>
+#include <utility>
+
+namespace steam_tunnel {
+namespace {
+
+constexpr std::string_view project_id_key = "project_id";
+constexpr std::string_view protocol_version_key = "protocol_version";
+constexpr std::string_view application_version_key = "application_version";
+constexpr std::string_view tunnel_type_key = "tunnel_type";
+constexpr std::string_view host_steam_id_key = "host_steam_id";
+constexpr std::string_view session_status_key = "session_status";
+constexpr std::string_view session_nonce_key = "session_nonce";
+constexpr std::string_view max_clients_key = "max_clients";
+
+std::string get_lobby_data(const CSteamID lobby, const std::string_view key) {
+    const char* value = SteamMatchmaking()->GetLobbyData(lobby, key.data());
+    return value == nullptr ? std::string{} : std::string{value};
+}
+
+template <typename Integer> Integer parse_integer(const std::string& text, const char* field) {
+    Integer value{};
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size()) {
+        throw LobbyError(std::string{"Invalid Lobby metadata field: "} + field);
+    }
+    return value;
+}
+
+} // namespace
+
+MetadataValidationResult validate_lobby_metadata(const LobbyMetadata& actual,
+                                                 const LobbyMetadata& expected) {
+    if (actual.project_id != expected.project_id) {
+        return {false, "Lobby project_id does not match"};
+    }
+    if (actual.protocol_version != expected.protocol_version) {
+        return {false, "Lobby protocol_version is incompatible"};
+    }
+    if (actual.application_version != expected.application_version) {
+        return {false, "Lobby application_version is incompatible"};
+    }
+    if (actual.tunnel_type != expected.tunnel_type) {
+        return {false, "Lobby tunnel_type is unsupported"};
+    }
+    if (actual.host_steam_id == 0U ||
+        (expected.host_steam_id != 0U && actual.host_steam_id != expected.host_steam_id)) {
+        return {false, "Lobby host_steam_id is invalid"};
+    }
+    const bool nonce_is_hex =
+        actual.session_nonce.size() == 32U &&
+        std::ranges::all_of(actual.session_nonce,
+                            [](const unsigned char value) { return std::isxdigit(value) != 0; });
+    if (!nonce_is_hex ||
+        (!expected.session_nonce.empty() && actual.session_nonce != expected.session_nonce)) {
+        return {false, "Lobby session_nonce is invalid"};
+    }
+    if (actual.max_clients == 0U || actual.max_clients > 8U ||
+        actual.max_clients != expected.max_clients) {
+        return {false, "Lobby max_clients is invalid"};
+    }
+    return {true, {}};
+}
+
+LobbyManager::LobbyManager() {
+    if (SteamMatchmaking() == nullptr || SteamFriends() == nullptr) {
+        throw LobbyError("Steam matchmaking interfaces are unavailable");
+    }
+    chat_update_callback_.Register(this, &LobbyManager::on_lobby_chat_updated);
+}
+
+LobbyManager::~LobbyManager() {
+    chat_update_callback_.Unregister();
+    create_result_.Cancel();
+    join_result_.Cancel();
+    leave_lobby();
+}
+
+void LobbyManager::create_lobby(const LobbyMetadata& metadata, CompletionHandler handler) {
+    if (create_result_.IsActive() || join_result_.IsActive()) {
+        throw LobbyError("A Lobby operation is already active");
+    }
+    if (metadata.max_clients == 0U || metadata.max_clients > 8U) {
+        throw LobbyError("max_clients must be between 1 and 8");
+    }
+
+    pending_metadata_ = metadata;
+    completion_handler_ = std::move(handler);
+    const SteamAPICall_t call = SteamMatchmaking()->CreateLobby(
+        k_ELobbyTypeFriendsOnly, static_cast<int>(metadata.max_clients) + 1);
+    create_result_.Set(call, this, &LobbyManager::on_lobby_created);
+}
+
+void LobbyManager::join_lobby(const std::uint64_t lobby_id, CompletionHandler handler) {
+    if (lobby_id == 0U) {
+        throw LobbyError("Lobby ID must be nonzero");
+    }
+    if (create_result_.IsActive() || join_result_.IsActive()) {
+        throw LobbyError("A Lobby operation is already active");
+    }
+
+    completion_handler_ = std::move(handler);
+    const SteamAPICall_t call = SteamMatchmaking()->JoinLobby(CSteamID{lobby_id});
+    join_result_.Set(call, this, &LobbyManager::on_lobby_entered);
+}
+
+void LobbyManager::leave_lobby() noexcept {
+    if (lobby_id_ != 0U && SteamMatchmaking() != nullptr) {
+        SteamMatchmaking()->LeaveLobby(CSteamID{lobby_id_});
+    }
+    lobby_id_ = 0U;
+}
+
+bool LobbyManager::invite_friends() const {
+    if (lobby_id_ == 0U || SteamFriends() == nullptr) {
+        return false;
+    }
+    SteamFriends()->ActivateGameOverlayInviteDialog(CSteamID{lobby_id_});
+    return true;
+}
+
+std::vector<std::uint64_t> LobbyManager::members() const {
+    std::vector<std::uint64_t> result;
+    if (lobby_id_ == 0U) {
+        return result;
+    }
+    const CSteamID lobby{lobby_id_};
+    const int count = SteamMatchmaking()->GetNumLobbyMembers(lobby);
+    if (count <= 0) {
+        return result;
+    }
+    result.reserve(static_cast<std::size_t>(count));
+    for (int index = 0; index < count; ++index) {
+        result.push_back(SteamMatchmaking()->GetLobbyMemberByIndex(lobby, index).ConvertToUint64());
+    }
+    return result;
+}
+
+bool LobbyManager::is_member(const std::uint64_t steam_id) const {
+    const std::vector<std::uint64_t> current_members = members();
+    return std::ranges::find(current_members, steam_id) != current_members.end();
+}
+
+std::uint64_t LobbyManager::owner_id() const {
+    if (lobby_id_ == 0U) {
+        return 0U;
+    }
+    return SteamMatchmaking()->GetLobbyOwner(CSteamID{lobby_id_}).ConvertToUint64();
+}
+
+std::uint64_t LobbyManager::lobby_id() const noexcept { return lobby_id_; }
+
+LobbyMetadata LobbyManager::metadata() const {
+    if (lobby_id_ == 0U) {
+        throw LobbyError("No active Lobby");
+    }
+    const CSteamID lobby{lobby_id_};
+    LobbyMetadata result;
+    result.project_id = get_lobby_data(lobby, project_id_key);
+    result.protocol_version = get_lobby_data(lobby, protocol_version_key);
+    result.application_version = get_lobby_data(lobby, application_version_key);
+    result.tunnel_type = get_lobby_data(lobby, tunnel_type_key);
+    result.host_steam_id = parse_integer<std::uint64_t>(get_lobby_data(lobby, host_steam_id_key),
+                                                        host_steam_id_key.data());
+    result.session_status = get_lobby_data(lobby, session_status_key);
+    result.session_nonce = get_lobby_data(lobby, session_nonce_key);
+    result.max_clients =
+        parse_integer<std::uint8_t>(get_lobby_data(lobby, max_clients_key), max_clients_key.data());
+    return result;
+}
+
+bool LobbyManager::set_session_status(const std::string& status) const {
+    return lobby_id_ != 0U && !status.empty() &&
+           SteamMatchmaking()->SetLobbyData(CSteamID{lobby_id_}, session_status_key.data(),
+                                            status.c_str());
+}
+
+void LobbyManager::set_membership_handler(MembershipHandler handler) {
+    membership_handler_ = std::move(handler);
+}
+
+void LobbyManager::on_lobby_created(LobbyCreated_t* event, const bool io_failure) {
+    if (event == nullptr || io_failure || event->m_eResult != k_EResultOK ||
+        event->m_ulSteamIDLobby == 0U) {
+        const std::string error =
+            io_failure ? "Steam I/O failure while creating Lobby" : "Steam failed to create Lobby";
+        pending_metadata_.reset();
+        if (completion_handler_) {
+            completion_handler_(0U, error);
+        }
+        return;
+    }
+
+    lobby_id_ = event->m_ulSteamIDLobby;
+    if (!pending_metadata_ || !write_metadata(*pending_metadata_)) {
+        leave_lobby();
+        pending_metadata_.reset();
+        if (completion_handler_) {
+            completion_handler_(0U, "Failed to write required Lobby metadata");
+        }
+        return;
+    }
+
+    pending_metadata_.reset();
+    if (completion_handler_) {
+        completion_handler_(lobby_id_, {});
+    }
+}
+
+void LobbyManager::on_lobby_entered(LobbyEnter_t* event, const bool io_failure) {
+    if (event == nullptr || io_failure ||
+        event->m_EChatRoomEnterResponse != k_EChatRoomEnterResponseSuccess ||
+        event->m_ulSteamIDLobby == 0U) {
+        const std::string error = io_failure ? "Steam I/O failure while joining Lobby"
+                                             : "Steam refused the Lobby join request";
+        if (completion_handler_) {
+            completion_handler_(0U, error);
+        }
+        return;
+    }
+
+    lobby_id_ = event->m_ulSteamIDLobby;
+    if (completion_handler_) {
+        completion_handler_(lobby_id_, {});
+    }
+}
+
+void LobbyManager::on_lobby_chat_updated(LobbyChatUpdate_t* event) {
+    if (event == nullptr || event->m_ulSteamIDLobby != lobby_id_ || !membership_handler_) {
+        return;
+    }
+    const bool joined = (event->m_rgfChatMemberStateChange & k_EChatMemberStateChangeEntered) != 0U;
+    const bool left = (event->m_rgfChatMemberStateChange &
+                       (k_EChatMemberStateChangeLeft | k_EChatMemberStateChangeDisconnected |
+                        k_EChatMemberStateChangeKicked | k_EChatMemberStateChangeBanned)) != 0U;
+    if (joined || left) {
+        membership_handler_(event->m_ulSteamIDUserChanged, joined && !left);
+    }
+}
+
+bool LobbyManager::write_metadata(const LobbyMetadata& metadata) const {
+    if (lobby_id_ == 0U) {
+        return false;
+    }
+    const CSteamID lobby{lobby_id_};
+    const std::array<std::pair<std::string_view, std::string>, 8> values{{
+        {project_id_key, metadata.project_id},
+        {protocol_version_key, metadata.protocol_version},
+        {application_version_key, metadata.application_version},
+        {tunnel_type_key, metadata.tunnel_type},
+        {host_steam_id_key, std::to_string(metadata.host_steam_id)},
+        {session_status_key, metadata.session_status},
+        {session_nonce_key, metadata.session_nonce},
+        {max_clients_key, std::to_string(metadata.max_clients)},
+    }};
+    for (const auto& [key, value] : values) {
+        if (!SteamMatchmaking()->SetLobbyData(lobby, key.data(), value.c_str())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace steam_tunnel

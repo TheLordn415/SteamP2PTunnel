@@ -12,10 +12,13 @@ if(NOT WIN32)
 endif()
 option(STEAM_TUNNEL_BUILD_TESTS "Build Steam P2P Tunnel tests" ON)
 
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
 find_package(asio CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
+find_package(Steamworks REQUIRED)
 
 configure_file(
     cmake/version.hpp.in
@@ -60,6 +63,33 @@ else()
     target_compile_options(steam_tunnel_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+add_library(steam_tunnel_steam STATIC
+    src/lobby_manager.cpp
+    src/steam_runtime.cpp
+    src/steam_transport.cpp
+)
+target_compile_features(steam_tunnel_steam PUBLIC cxx_std_20)
+target_include_directories(steam_tunnel_steam
+    PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated>"
+)
+target_link_libraries(steam_tunnel_steam
+    PUBLIC
+        steam_tunnel_core
+        Steamworks::Steamworks
+)
+
+if(MSVC)
+    target_compile_options(steam_tunnel_steam PRIVATE /W4 /permissive- /utf-8)
+    set_property(
+        TARGET steam_tunnel_steam
+        PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
+else()
+    target_compile_options(steam_tunnel_steam PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 if(STEAM_TUNNEL_BUILD_TESTS)
     include(CTest)
     find_package(Catch2 3 CONFIG REQUIRED)
@@ -67,11 +97,13 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     add_executable(steam_tunnel_unit_tests
         tests/cli_tests.cpp
         tests/config_tests.cpp
+        tests/lobby_metadata_tests.cpp
         tests/tunnel_protocol_tests.cpp
     )
     target_link_libraries(steam_tunnel_unit_tests
         PRIVATE
             steam_tunnel_core
+            steam_tunnel_steam
             Catch2::Catch2WithMain
     )
 
@@ -84,6 +116,13 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     else()
         target_compile_options(steam_tunnel_unit_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
+
+    add_custom_command(TARGET steam_tunnel_unit_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:Steamworks::Steamworks>"
+            "$<TARGET_FILE_DIR:steam_tunnel_unit_tests>"
+        VERBATIM
+    )
 
     include(Catch)
     catch_discover_tests(steam_tunnel_unit_tests)
