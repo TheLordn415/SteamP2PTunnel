@@ -1,0 +1,165 @@
+#pragma once
+
+#include "steam_tunnel/tcp_connector.hpp"
+#include "steam_tunnel/tunnel_protocol.hpp"
+
+#include <asio/io_context.hpp>
+#include <asio/ip/tcp.hpp>
+#include <asio/steady_timer.hpp>
+#include <asio/strand.hpp>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace steam_tunnel {
+
+/** @brief Side-specific behavior of a tunnel session. */
+enum class SessionRole {
+    host,
+    client,
+};
+
+/** @brief Observable lifecycle state of one peer tunnel. */
+enum class SessionState {
+    waiting,
+    handshaking,
+    active,
+    stopped,
+};
+
+/** @brief Immutable limits and peer identity used by one tunnel session. */
+struct TunnelSessionOptions {
+    SessionRole role{};
+    std::uint64_t remote_steam_id{};
+    SemanticVersion application_version{0, 1, 0};
+    std::array<std::uint8_t, 16> session_nonce{};
+    std::string minecraft_host{"127.0.0.1"};
+    std::uint16_t minecraft_port{25565};
+    std::chrono::seconds handshake_timeout{10};
+    std::chrono::seconds idle_timeout{60};
+    std::size_t queue_limit_bytes{4U * 1024U * 1024U};
+};
+
+/** @brief Snapshot of byte counters maintained by one tunnel session. */
+struct TunnelSessionStatistics {
+    std::uint64_t tcp_to_steam_bytes{};
+    std::uint64_t steam_to_tcp_bytes{};
+};
+
+/** @brief Bridges one Steam P2P connection and one active Minecraft TCP stream. */
+class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
+  public:
+    using SendHandler = std::function<void(std::span<const std::byte>)>;
+    using PendingBytesHandler = std::function<std::size_t()>;
+    using CloseTransportHandler = std::function<void(int, std::string)>;
+    using StateHandler = std::function<void(SessionState, const std::string&)>;
+
+    /**
+     * @brief Constructs an inactive session with non-owning transport callbacks.
+     * @note Transport callbacks must remain valid until stop or transport_disconnected is called.
+     */
+    TunnelSession(asio::io_context& io_context, TunnelSessionOptions options,
+                  SendHandler send_handler, PendingBytesHandler pending_bytes_handler,
+                  CloseTransportHandler close_transport_handler, StateHandler state_handler = {});
+
+    /** @brief Starts connection-level heartbeat and idle detection. */
+    void start();
+
+    /**
+     * @brief Attaches a newly accepted local Minecraft socket in Client mode.
+     * @return false when another stream is active or the session is not a Client session.
+     */
+    [[nodiscard]] bool try_attach_client_socket(asio::ip::tcp::socket socket);
+
+    /** @brief Queues one complete Steam wire message for validation and processing. */
+    void receive_wire_message(std::span<const std::byte> wire_message);
+
+    /** @brief Stops the session after its Steam connection disappeared. */
+    void transport_disconnected(std::string reason);
+
+    /** @brief Stops timers and TCP resources without requesting another transport close. */
+    void stop();
+
+    /** @brief Returns the latest lock-free session state snapshot. */
+    [[nodiscard]] SessionState state() const noexcept;
+
+    /** @brief Returns the remote SteamID represented by this session. */
+    [[nodiscard]] std::uint64_t remote_steam_id() const noexcept;
+
+    /** @brief Returns lock-free traffic counter snapshots. */
+    [[nodiscard]] TunnelSessionStatistics statistics() const noexcept;
+
+  private:
+    void handle_wire_message(std::vector<std::byte> wire_message);
+    void handle_frame(Frame frame);
+    void handle_handshake_request(const Frame& frame);
+    void handle_handshake_response(const Frame& frame);
+    void handle_data(Frame frame);
+    void handle_close(const Frame& frame);
+    void handle_error(const Frame& frame);
+
+    void begin_host_backend_connect();
+    void begin_tcp_read();
+    void schedule_backpressure_check();
+    void on_tcp_read(const std::error_code& error, std::size_t transferred);
+    void append_tcp_data(std::span<const std::byte> data);
+    void flush_aggregate();
+    void enqueue_tcp_write(std::vector<std::byte> data);
+    void begin_tcp_write();
+
+    void start_handshake_timeout();
+    void start_health_check();
+    void schedule_health_check();
+    [[nodiscard]] bool send_frame(const Frame& frame);
+    [[nodiscard]] bool send_data(std::vector<std::byte> payload);
+    void protocol_violation(const std::string& reason);
+    void close_stream(std::uint16_t code, const std::string& reason, bool notify_remote);
+    void clear_stream_resources();
+    void terminate(const std::string& reason, bool request_transport_close);
+    void update_state(SessionState state, const std::string& reason);
+
+    asio::io_context& io_context_;
+    asio::strand<asio::io_context::executor_type> strand_;
+    TunnelSessionOptions options_;
+    SendHandler send_handler_;
+    PendingBytesHandler pending_bytes_handler_;
+    CloseTransportHandler close_transport_handler_;
+    StateHandler state_handler_;
+
+    std::optional<asio::ip::tcp::socket> tcp_socket_;
+    std::shared_ptr<TcpConnector> connector_;
+    asio::steady_timer handshake_timer_;
+    asio::steady_timer health_timer_;
+    asio::steady_timer aggregation_timer_;
+    asio::steady_timer backpressure_timer_;
+
+    std::array<std::byte, TunnelProtocol::max_data_payload_size> read_buffer_{};
+    std::vector<std::byte> aggregate_buffer_;
+    std::deque<std::shared_ptr<std::vector<std::byte>>> tcp_write_queue_;
+    std::size_t tcp_write_queue_bytes_{};
+    std::uint32_t stream_id_{};
+    std::uint32_t next_stream_id_{1};
+    std::uint64_t next_ping_token_{1};
+    bool read_in_progress_{};
+    bool read_paused_{};
+    bool write_in_progress_{};
+    bool aggregation_timer_active_{};
+    std::atomic_bool started_{};
+    std::atomic<SessionState> state_{SessionState::waiting};
+    std::chrono::steady_clock::time_point last_incoming_activity_;
+    std::chrono::steady_clock::time_point last_ping_sent_;
+    std::atomic_uint64_t tcp_to_steam_bytes_{};
+    std::atomic_uint64_t steam_to_tcp_bytes_{};
+};
+
+} // namespace steam_tunnel

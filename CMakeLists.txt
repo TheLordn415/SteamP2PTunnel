@@ -32,6 +32,7 @@ add_library(steam_tunnel_core STATIC
     src/tcp_connector.cpp
     src/tcp_server.cpp
     src/tunnel_protocol.cpp
+    src/tunnel_session.cpp
 )
 
 target_compile_features(steam_tunnel_core PUBLIC cxx_std_20)
@@ -102,6 +103,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/lobby_metadata_tests.cpp
         tests/tcp_tests.cpp
         tests/tunnel_protocol_tests.cpp
+        tests/tunnel_session_tests.cpp
     )
     target_link_libraries(steam_tunnel_unit_tests
         PRIVATE
