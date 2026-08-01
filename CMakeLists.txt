@@ -195,4 +195,9 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         LABELS "smoke"
         PASS_REGULAR_EXPRESSION "Steam P2P Tunnel 0.1.0"
     )
+    add_test(NAME application_help COMMAND steam-tunnel --help)
+    set_tests_properties(application_help PROPERTIES
+        LABELS "smoke"
+        PASS_REGULAR_EXPRESSION "SUBCOMMANDS:"
+    )
 endif()

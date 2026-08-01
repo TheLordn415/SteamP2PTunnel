@@ -33,11 +33,18 @@ class CliError final : public std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+/** @brief Carries requested command-line help to the executable entry point. */
+class CliHelp final : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+};
+
 /**
  * @brief Parses and validates command-line arguments.
  * @param arguments Complete argument vector including the executable name.
  * @return Parsed command-line options.
  * @throws CliError if the command line is invalid.
+ * @throws CliHelp if the user requested help.
  */
 [[nodiscard]] CliOptions parse_cli(std::vector<std::string> arguments);
 

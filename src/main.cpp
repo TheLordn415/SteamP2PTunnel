@@ -16,6 +16,9 @@ int main(const int argc, char* argv[]) {
         const steam_tunnel::CliOptions options = steam_tunnel::parse_cli(std::move(arguments));
         steam_tunnel::Application application;
         return application.run(options);
+    } catch (const steam_tunnel::CliHelp& help) {
+        std::cout << help.what();
+        return 0;
     } catch (const steam_tunnel::CliError& error) {
         std::cerr << "Command-line error: " << error.what() << '\n';
         return 2;

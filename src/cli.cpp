@@ -66,6 +66,8 @@ CliOptions parse_cli(std::vector<std::string> arguments) {
 
     try {
         app.parse(static_cast<int>(raw_arguments.size()), raw_arguments.data());
+    } catch (const CLI::CallForHelp&) {
+        throw CliHelp(app.help());
     } catch (const CLI::ParseError& error) {
         throw CliError(error.what());
     }

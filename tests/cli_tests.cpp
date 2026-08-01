@@ -35,3 +35,12 @@ TEST_CASE("Zero Lobby ID is rejected") {
     REQUIRE_THROWS_AS(steam_tunnel::parse_cli({"steam-tunnel", "client", "--lobby", "0"}),
                       steam_tunnel::CliError);
 }
+
+TEST_CASE("Help request returns generated CLI documentation") {
+    try {
+        static_cast<void>(steam_tunnel::parse_cli({"steam-tunnel", "--help"}));
+        FAIL("Help request did not interrupt command parsing");
+    } catch (const steam_tunnel::CliHelp& help) {
+        REQUIRE(std::string{help.what()}.find("SUBCOMMANDS:") != std::string::npos);
+    }
+}
