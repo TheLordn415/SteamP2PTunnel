@@ -9,6 +9,7 @@
   "client_port_range_end": 25600,
   "max_clients": 8,
   "steam_virtual_port": 0,
+  "pop_fallback_attempts": 3,
   "handshake_timeout_seconds": 10,
   "idle_timeout_seconds": 60,
   "send_queue_limit_bytes": 4194304,

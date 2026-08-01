@@ -20,6 +20,7 @@ struct AppConfig {
     std::uint16_t client_port_range_end{25600};
     std::uint8_t max_clients{8};
     std::uint16_t steam_virtual_port{0};
+    std::uint8_t pop_fallback_attempts{3};
     std::uint32_t handshake_timeout_seconds{10};
     std::uint32_t idle_timeout_seconds{60};
     std::uint64_t send_queue_limit_bytes{4ULL * 1024ULL * 1024ULL};

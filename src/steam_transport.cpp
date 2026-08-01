@@ -4,6 +4,7 @@
 #include <array>
 #include <limits>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 namespace steam_tunnel {
@@ -19,11 +20,150 @@ struct MessageReleaser {
 
 using MessagePtr = std::unique_ptr<SteamNetworkingMessage_t, MessageReleaser>;
 
+std::string render_pop(const SteamNetworkingPOPID pop) {
+    return pop == 0U ? std::string{} : std::string{SteamNetworkingPOPIDRender{pop}.c_str()};
+}
+
+std::string detailed_connection_status(ISteamNetworkingSockets* sockets,
+                                       const HSteamNetConnection connection) {
+    constexpr std::size_t buffer_size = 4096U;
+    std::array<char, buffer_size> buffer{};
+    if (sockets->GetDetailedConnectionStatus(connection, buffer.data(),
+                                             static_cast<int>(buffer.size())) < 0) {
+        return {};
+    }
+    buffer.back() = '\0';
+    return buffer.data();
+}
+
 } // namespace
 
-SteamTransport::SteamTransport() : sockets_{SteamNetworkingSockets()} {
-    if (sockets_ == nullptr) {
-        throw SteamTransportError("SteamNetworkingSockets is unavailable");
+std::string_view steam_connection_state_name(const ESteamNetworkingConnectionState state) noexcept {
+    switch (state) {
+    case k_ESteamNetworkingConnectionState_None:
+        return "None";
+    case k_ESteamNetworkingConnectionState_Connecting:
+        return "Connecting";
+    case k_ESteamNetworkingConnectionState_FindingRoute:
+        return "FindingRoute";
+    case k_ESteamNetworkingConnectionState_Connected:
+        return "Connected";
+    case k_ESteamNetworkingConnectionState_ClosedByPeer:
+        return "ClosedByPeer";
+    case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
+        return "ProblemDetectedLocally";
+    case k_ESteamNetworkingConnectionState_FinWait:
+        return "FinWait";
+    case k_ESteamNetworkingConnectionState_Linger:
+        return "Linger";
+    case k_ESteamNetworkingConnectionState_Dead:
+        return "Dead";
+    default:
+        return "Unknown";
+    }
+}
+
+std::string_view steam_connection_end_name(const int reason) noexcept {
+    switch (reason) {
+    case k_ESteamNetConnectionEnd_Invalid:
+        return "Invalid";
+    case k_ESteamNetConnectionEnd_App_Generic:
+        return "App_Generic";
+    case k_ESteamNetConnectionEnd_AppException_Generic:
+        return "AppException_Generic";
+    case k_ESteamNetConnectionEnd_Local_OfflineMode:
+        return "Local_OfflineMode";
+    case k_ESteamNetConnectionEnd_Local_ManyRelayConnectivity:
+        return "Local_ManyRelayConnectivity";
+    case k_ESteamNetConnectionEnd_Local_HostedServerPrimaryRelay:
+        return "Local_HostedServerPrimaryRelay";
+    case k_ESteamNetConnectionEnd_Local_NetworkConfig:
+        return "Local_NetworkConfig";
+    case k_ESteamNetConnectionEnd_Local_Rights:
+        return "Local_Rights";
+    case k_ESteamNetConnectionEnd_Local_P2P_ICE_NoPublicAddresses:
+        return "Local_P2P_ICE_NoPublicAddresses";
+    case k_ESteamNetConnectionEnd_Remote_Timeout:
+        return "Remote_Timeout";
+    case k_ESteamNetConnectionEnd_Remote_BadCrypt:
+        return "Remote_BadCrypt";
+    case k_ESteamNetConnectionEnd_Remote_BadCert:
+        return "Remote_BadCert";
+    case k_ESteamNetConnectionEnd_Remote_BadProtocolVersion:
+        return "Remote_BadProtocolVersion";
+    case k_ESteamNetConnectionEnd_Remote_P2P_ICE_NoPublicAddresses:
+        return "Remote_P2P_ICE_NoPublicAddresses";
+    case k_ESteamNetConnectionEnd_Misc_Generic:
+        return "Misc_Generic";
+    case k_ESteamNetConnectionEnd_Misc_InternalError:
+        return "Misc_InternalError";
+    case k_ESteamNetConnectionEnd_Misc_Timeout:
+        return "Misc_Timeout";
+    case k_ESteamNetConnectionEnd_Misc_SteamConnectivity:
+        return "Misc_SteamConnectivity";
+    case k_ESteamNetConnectionEnd_Misc_NoRelaySessionsToClient:
+        return "Misc_NoRelaySessionsToClient";
+    case k_ESteamNetConnectionEnd_Misc_P2P_Rendezvous:
+        return "Misc_P2P_Rendezvous";
+    case k_ESteamNetConnectionEnd_Misc_P2P_NAT_Firewall:
+        return "Misc_P2P_NAT_Firewall";
+    case k_ESteamNetConnectionEnd_Misc_PeerSentNoConnection:
+        return "Misc_PeerSentNoConnection";
+    default:
+        if (reason >= k_ESteamNetConnectionEnd_App_Min &&
+            reason <= k_ESteamNetConnectionEnd_App_Max) {
+            return "App";
+        }
+        if (reason >= k_ESteamNetConnectionEnd_AppException_Min &&
+            reason <= k_ESteamNetConnectionEnd_AppException_Max) {
+            return "AppException";
+        }
+        if (reason >= k_ESteamNetConnectionEnd_Local_Min &&
+            reason <= k_ESteamNetConnectionEnd_Local_Max) {
+            return "Local";
+        }
+        if (reason >= k_ESteamNetConnectionEnd_Remote_Min &&
+            reason <= k_ESteamNetConnectionEnd_Remote_Max) {
+            return "Remote";
+        }
+        if (reason >= k_ESteamNetConnectionEnd_Misc_Min &&
+            reason <= k_ESteamNetConnectionEnd_Misc_Max) {
+            return "Misc";
+        }
+        return "Unknown";
+    }
+}
+
+std::string_view
+steam_networking_availability_name(const ESteamNetworkingAvailability availability) noexcept {
+    switch (availability) {
+    case k_ESteamNetworkingAvailability_CannotTry:
+        return "CannotTry";
+    case k_ESteamNetworkingAvailability_Failed:
+        return "Failed";
+    case k_ESteamNetworkingAvailability_Previously:
+        return "Previously";
+    case k_ESteamNetworkingAvailability_Retrying:
+        return "Retrying";
+    case k_ESteamNetworkingAvailability_NeverTried:
+        return "NeverTried";
+    case k_ESteamNetworkingAvailability_Waiting:
+        return "Waiting";
+    case k_ESteamNetworkingAvailability_Attempting:
+        return "Attempting";
+    case k_ESteamNetworkingAvailability_Current:
+        return "Current";
+    case k_ESteamNetworkingAvailability_Unknown:
+        return "Unknown";
+    default:
+        return "Unknown";
+    }
+}
+
+SteamTransport::SteamTransport()
+    : sockets_{SteamNetworkingSockets()}, utils_{SteamNetworkingUtils()} {
+    if (sockets_ == nullptr || utils_ == nullptr) {
+        throw SteamTransportError("Steam networking interfaces are unavailable");
     }
     connection_callback_.Register(this, &SteamTransport::on_connection_status_changed);
 }
@@ -203,6 +343,67 @@ std::size_t SteamTransport::connection_count() const {
     return connections_.size();
 }
 
+void SteamTransport::prepare_relay_pop_discovery() const {
+    utils_->InitRelayNetworkAccess();
+    static_cast<void>(utils_->CheckPingDataUpToDate(60.0F));
+}
+
+RelayNetworkStatus SteamTransport::relay_network_status() const {
+    SteamRelayNetworkStatus_t details{};
+    static_cast<void>(utils_->GetRelayNetworkStatus(&details));
+    return {
+        .availability = details.m_eAvail,
+        .network_config = details.m_eAvailNetworkConfig,
+        .any_relay = details.m_eAvailAnyRelay,
+        .ping_measurement_in_progress = details.m_bPingMeasurementInProgress != 0,
+        .debug_message = details.m_debugMsg,
+    };
+}
+
+std::vector<RelayPopCandidate> SteamTransport::ranked_relay_pops() const {
+    const int count = utils_->GetPOPCount();
+    if (count <= 0) {
+        return {};
+    }
+
+    std::vector<SteamNetworkingPOPID> pop_ids(static_cast<std::size_t>(count));
+    const int filled = utils_->GetPOPList(pop_ids.data(), count);
+    if (filled <= 0) {
+        return {};
+    }
+    pop_ids.resize(std::min(static_cast<std::size_t>(filled), pop_ids.size()));
+
+    std::vector<RelayPopCandidate> result;
+    result.reserve(pop_ids.size());
+    for (const SteamNetworkingPOPID pop : pop_ids) {
+        const int ping = utils_->GetDirectPingToPOP(pop);
+        const std::string code = render_pop(pop);
+        if (ping >= 0 && !code.empty()) {
+            result.push_back({.id = pop, .code = code, .direct_ping_ms = ping});
+        }
+    }
+    std::ranges::sort(result, [](const RelayPopCandidate& left, const RelayPopCandidate& right) {
+        if (left.direct_ping_ms != right.direct_ping_ms) {
+            return left.direct_ping_ms < right.direct_ping_ms;
+        }
+        return left.code < right.code;
+    });
+    result.erase(std::unique(result.begin(), result.end(),
+                             [](const RelayPopCandidate& left, const RelayPopCandidate& right) {
+                                 return left.id == right.id;
+                             }),
+                 result.end());
+    return result;
+}
+
+void SteamTransport::force_relay_cluster(const std::string_view pop_code) const {
+    const std::string value{pop_code};
+    if (!utils_->SetGlobalConfigValueString(k_ESteamNetworkingConfig_SDRClient_ForceRelayCluster,
+                                            value.c_str())) {
+        throw SteamTransportError("Steam rejected the forced relay cluster setting");
+    }
+}
+
 void SteamTransport::on_connection_status_changed(
     SteamNetConnectionStatusChangedCallback_t* event) {
     if (event == nullptr) {
@@ -225,10 +426,45 @@ void SteamTransport::on_connection_status_changed(
                                       "SteamID is not authorized for this Lobby", false);
             return;
         }
-        if (sockets_->AcceptConnection(connection) != k_EResultOK ||
-            !sockets_->SetConnectionPollGroup(connection, poll_group_)) {
+        const EResult accept_result = sockets_->AcceptConnection(connection);
+        if (accept_result != k_EResultOK) {
+            const std::string debug_message = "AcceptConnection failed with EResult " +
+                                              std::to_string(static_cast<int>(accept_result));
+            const TransportEvent transport_event{
+                .type = TransportEvent::Type::disconnected,
+                .connection = connection,
+                .remote_steam_id = remote_steam_id,
+                .old_state = event->m_eOldState,
+                .state = event->m_info.m_eState,
+                .end_reason = k_ESteamNetConnectionEnd_AppException_Generic,
+                .debug_message = debug_message,
+                .relay_pop = render_pop(event->m_info.m_idPOPRelay),
+                .remote_pop = render_pop(event->m_info.m_idPOPRemote),
+                .detailed_status = detailed_connection_status(sockets_, connection),
+            };
             sockets_->CloseConnection(connection, k_ESteamNetConnectionEnd_AppException_Generic,
-                                      "Failed to accept the authorized P2P connection", false);
+                                      debug_message.c_str(), false);
+            emit_event(transport_event);
+            return;
+        }
+        if (!sockets_->SetConnectionPollGroup(connection, poll_group_)) {
+            constexpr std::string_view debug_message =
+                "SetConnectionPollGroup failed for an accepted P2P connection";
+            const TransportEvent transport_event{
+                .type = TransportEvent::Type::disconnected,
+                .connection = connection,
+                .remote_steam_id = remote_steam_id,
+                .old_state = event->m_eOldState,
+                .state = event->m_info.m_eState,
+                .end_reason = k_ESteamNetConnectionEnd_AppException_Generic,
+                .debug_message = std::string{debug_message},
+                .relay_pop = render_pop(event->m_info.m_idPOPRelay),
+                .remote_pop = render_pop(event->m_info.m_idPOPRemote),
+                .detailed_status = detailed_connection_status(sockets_, connection),
+            };
+            sockets_->CloseConnection(connection, k_ESteamNetConnectionEnd_AppException_Generic,
+                                      debug_message.data(), false);
+            emit_event(transport_event);
             return;
         }
         {
@@ -240,6 +476,10 @@ void SteamTransport::on_connection_status_changed(
             .type = TransportEvent::Type::connecting,
             .connection = connection,
             .remote_steam_id = remote_steam_id,
+            .old_state = event->m_eOldState,
+            .state = event->m_info.m_eState,
+            .relay_pop = render_pop(event->m_info.m_idPOPRelay),
+            .remote_pop = render_pop(event->m_info.m_idPOPRemote),
         });
         return;
     }
@@ -253,6 +493,10 @@ void SteamTransport::on_connection_status_changed(
             .type = TransportEvent::Type::connected,
             .connection = connection,
             .remote_steam_id = *known_remote,
+            .old_state = event->m_eOldState,
+            .state = event->m_info.m_eState,
+            .relay_pop = render_pop(event->m_info.m_idPOPRelay),
+            .remote_pop = render_pop(event->m_info.m_idPOPRemote),
         });
         return;
     }
@@ -262,8 +506,13 @@ void SteamTransport::on_connection_status_changed(
             .type = TransportEvent::Type::disconnected,
             .connection = connection,
             .remote_steam_id = *known_remote,
+            .old_state = event->m_eOldState,
+            .state = event->m_info.m_eState,
             .end_reason = event->m_info.m_eEndReason,
             .debug_message = event->m_info.m_szEndDebug,
+            .relay_pop = render_pop(event->m_info.m_idPOPRelay),
+            .remote_pop = render_pop(event->m_info.m_idPOPRemote),
+            .detailed_status = detailed_connection_status(sockets_, connection),
         };
         close_connection(connection, event->m_info.m_eEndReason, event->m_info.m_szEndDebug);
         emit_event(transport_event);

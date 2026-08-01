@@ -144,6 +144,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/config_tests.cpp
         tests/lobby_metadata_tests.cpp
         tests/session_nonce_tests.cpp
+        tests/steam_transport_tests.cpp
         tests/tunnel_protocol_tests.cpp
     )
     add_executable(steam_tunnel_integration_tests

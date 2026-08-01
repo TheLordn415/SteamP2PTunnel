@@ -11,6 +11,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -33,9 +34,36 @@ struct TransportEvent {
     Type type{};
     HSteamNetConnection connection{k_HSteamNetConnection_Invalid};
     std::uint64_t remote_steam_id{};
+    ESteamNetworkingConnectionState old_state{k_ESteamNetworkingConnectionState_None};
+    ESteamNetworkingConnectionState state{k_ESteamNetworkingConnectionState_None};
     int end_reason{};
     std::string debug_message;
+    std::string relay_pop;
+    std::string remote_pop;
+    std::string detailed_status;
 };
+
+/** @brief One directly reachable Steam Datagram Relay point of presence. */
+struct RelayPopCandidate {
+    SteamNetworkingPOPID id{};
+    std::string code;
+    int direct_ping_ms{};
+};
+
+/** @brief Snapshot of Steam Datagram Relay initialization and reachability. */
+struct RelayNetworkStatus {
+    ESteamNetworkingAvailability availability{k_ESteamNetworkingAvailability_Unknown};
+    ESteamNetworkingAvailability network_config{k_ESteamNetworkingAvailability_Unknown};
+    ESteamNetworkingAvailability any_relay{k_ESteamNetworkingAvailability_Unknown};
+    bool ping_measurement_in_progress{};
+    std::string debug_message;
+};
+
+[[nodiscard]] std::string_view
+steam_connection_state_name(ESteamNetworkingConnectionState state) noexcept;
+[[nodiscard]] std::string_view steam_connection_end_name(int reason) noexcept;
+[[nodiscard]] std::string_view
+steam_networking_availability_name(ESteamNetworkingAvailability availability) noexcept;
 
 /** @brief Owned copy of one reliable SteamNetworkingSockets message. */
 struct TransportMessage {
@@ -94,6 +122,18 @@ class SteamTransport final {
     /** @brief Returns the number of tracked inbound and outbound connections. */
     [[nodiscard]] std::size_t connection_count() const;
 
+    /** @brief Requests relay initialization and a fresh POP latency measurement if needed. */
+    void prepare_relay_pop_discovery() const;
+
+    /** @brief Returns current Steam Datagram Relay readiness details. */
+    [[nodiscard]] RelayNetworkStatus relay_network_status() const;
+
+    /** @brief Returns directly reachable relay POPs sorted by increasing ping. */
+    [[nodiscard]] std::vector<RelayPopCandidate> ranked_relay_pops() const;
+
+    /** @brief Restricts subsequent SDR connections to one relay cluster. */
+    void force_relay_cluster(std::string_view pop_code) const;
+
   private:
     struct ConnectionRecord {
         std::uint64_t remote_steam_id{};
@@ -105,6 +145,7 @@ class SteamTransport final {
     void emit_event(TransportEvent event) const;
 
     ISteamNetworkingSockets* sockets_{};
+    ISteamNetworkingUtils* utils_{};
     HSteamListenSocket listener_{k_HSteamListenSocket_Invalid};
     HSteamNetPollGroup poll_group_{k_HSteamNetPollGroup_Invalid};
     mutable std::mutex mutex_;

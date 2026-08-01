@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <stdexcept>
+#include <string>
 
 namespace steam_tunnel {
 
@@ -44,6 +45,12 @@ class SteamRuntime final {
 
     /** @brief Returns the AppID reported by the initialized Steam runtime. */
     [[nodiscard]] std::uint32_t app_id() const noexcept;
+
+    /** @brief Returns a sanitized Steam persona name, or "unknown" when unavailable. */
+    [[nodiscard]] std::string persona_name(std::uint64_t steam_id) const;
+
+    /** @brief Formats a Steam user as "SteamID (persona name)" for diagnostics. */
+    [[nodiscard]] std::string user_label(std::uint64_t steam_id) const;
 
     /** @brief Installs the handler used for Steam Overlay Lobby invitations. */
     void set_lobby_join_handler(LobbyJoinHandler handler);

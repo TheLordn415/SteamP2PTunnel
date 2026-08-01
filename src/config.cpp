@@ -16,7 +16,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::array<std::string_view, 13> allowed_keys{
+constexpr std::array<std::string_view, 14> allowed_keys{
     "steam_app_id",
     "expected_project_id",
     "lobby_type",
@@ -27,6 +27,7 @@ constexpr std::array<std::string_view, 13> allowed_keys{
     "client_port_range_end",
     "max_clients",
     "steam_virtual_port",
+    "pop_fallback_attempts",
     "handshake_timeout_seconds",
     "idle_timeout_seconds",
     "send_queue_limit_bytes",
@@ -128,6 +129,8 @@ AppConfig parse_config(const std::string_view text) {
     config.max_clients = read_unsigned(object, "max_clients", config.max_clients);
     config.steam_virtual_port =
         read_unsigned(object, "steam_virtual_port", config.steam_virtual_port);
+    config.pop_fallback_attempts =
+        read_unsigned(object, "pop_fallback_attempts", config.pop_fallback_attempts);
     config.handshake_timeout_seconds =
         read_unsigned(object, "handshake_timeout_seconds", config.handshake_timeout_seconds);
     config.idle_timeout_seconds =
@@ -184,6 +187,9 @@ void validate_config(const AppConfig& config) {
     }
     if (config.max_clients == 0U || config.max_clients > 8U) {
         throw ConfigError("max_clients must be between 1 and 8");
+    }
+    if (config.pop_fallback_attempts == 0U || config.pop_fallback_attempts > 10U) {
+        throw ConfigError("pop_fallback_attempts must be between 1 and 10");
     }
     if (config.handshake_timeout_seconds == 0U) {
         throw ConfigError("handshake_timeout_seconds must be positive");

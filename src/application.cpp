@@ -29,6 +29,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -44,6 +45,33 @@ constexpr std::array reconnect_delays{
     std::chrono::seconds{2},
     std::chrono::seconds{4},
 };
+constexpr auto pop_discovery_timeout = std::chrono::seconds{10};
+constexpr auto pop_retry_delay = std::chrono::seconds{1};
+
+std::string diagnostic_text(std::string value) {
+    constexpr std::size_t max_length = 2048U;
+    std::string result;
+    result.reserve(std::min(value.size(), max_length));
+    for (const char character : value) {
+        if (result.size() >= max_length) {
+            result.append("...");
+            break;
+        }
+        if (character == '\r') {
+            continue;
+        }
+        if (character == '\n') {
+            result.append(" | ");
+        } else if (character == '\t') {
+            result.push_back(' ');
+        } else {
+            result.push_back(character);
+        }
+    }
+    return result.empty() ? "not provided" : result;
+}
+
+std::string pop_label(const std::string& value) { return value.empty() ? "none" : value; }
 
 class ConsoleSignalGuard final {
   public:
@@ -136,12 +164,14 @@ class Application::Impl final {
                 std::filesystem::current_path() / "steam_appid.txt";
             steam_runtime_ = std::make_unique<SteamRuntime>(app_id_file, config_.steam_app_id);
             spdlog::info("Steam AppID: {} (Spacewar)", steam_runtime_->app_id());
-            spdlog::info("Steam user: {}", steam_runtime_->current_user_id());
+            spdlog::info("Steam user: {}",
+                         steam_runtime_->user_label(steam_runtime_->current_user_id()));
             spdlog::warn("This prototype runs in the Spacewar AppID 480 context");
 
             if (options.command == Command::check_steam) {
                 std::cout << "Steam is available. AppID: " << steam_runtime_->app_id()
-                          << ", SteamID: " << steam_runtime_->current_user_id() << '\n';
+                          << ", Steam user: "
+                          << steam_runtime_->user_label(steam_runtime_->current_user_id()) << '\n';
                 shutdown();
                 return 0;
             }
@@ -185,7 +215,8 @@ class Application::Impl final {
         });
         lobby_manager_->set_membership_handler(
             [this](const std::uint64_t steam_id, const bool joined) {
-                spdlog::info("Lobby member {} {}", steam_id, joined ? "joined" : "left");
+                spdlog::info("Lobby member {} {}", steam_runtime_->user_label(steam_id),
+                             joined ? "joined" : "left");
                 if (!joined) {
                     close_session_for_member(steam_id);
                 }
@@ -231,7 +262,8 @@ class Application::Impl final {
                                     remote_id != steam_runtime_->current_user_id() &&
                                     lobby_manager_->is_member(remote_id) &&
                                     steam_transport_->connection_count() < config_.max_clients;
-            spdlog::info("P2P request from SteamID {}: {}", remote_id,
+            spdlog::info("P2P request from Steam user {}: {}",
+                         steam_runtime_->user_label(remote_id),
                          authorized ? "authorized" : "rejected");
             return authorized;
         });
@@ -239,7 +271,8 @@ class Application::Impl final {
         std::cout << "Steam P2P Tunnel " << application_version << '\n'
                   << "Mode: Host\n"
                   << "Steam AppID: " << config_.steam_app_id << " (Spacewar)\n"
-                  << "Steam user: " << steam_runtime_->current_user_id() << '\n'
+                  << "Steam user: " << steam_runtime_->user_label(steam_runtime_->current_user_id())
+                  << '\n'
                   << "Minecraft target: " << config_.minecraft_host << ':' << config_.minecraft_port
                   << '\n';
 
@@ -313,8 +346,9 @@ class Application::Impl final {
                     session_nonce_ = decode_session_nonce(actual.session_nonce);
                     client_host_id_ = actual.host_steam_id;
                     client_lobby_id_ = joined_lobby;
-                    spdlog::info("Lobby {} metadata validated; Host SteamID {}", joined_lobby,
-                                 client_host_id_);
+                    spdlog::info("Lobby {} metadata validated; Host Steam user {}", joined_lobby,
+                                 steam_runtime_->user_label(client_host_id_));
+                    reset_pop_fallback();
                     start_client_connection();
                 } catch (const std::exception& exception) {
                     lobby_manager_->leave_lobby();
@@ -323,24 +357,41 @@ class Application::Impl final {
             });
     }
 
-    void start_client_connection() {
+    void
+    start_client_connection(const std::optional<RelayPopCandidate>& forced_pop = std::nullopt) {
         if (client_host_id_ == 0U) {
             throw std::logic_error("Cannot connect before validating the Lobby owner");
         }
+        if (forced_pop) {
+            steam_transport_->force_relay_cluster(forced_pop->code);
+        } else {
+            steam_transport_->force_relay_cluster({});
+        }
         client_connection_ = steam_transport_->connect(client_host_id_, config_.steam_virtual_port);
         next_reconnect_.reset();
-        spdlog::info("Started P2P connection {} to Host {}", client_connection_, client_host_id_);
+        spdlog::info("Started P2P connection {} to Host {} using {} routing{}", client_connection_,
+                     steam_runtime_->user_label(client_host_id_),
+                     forced_pop ? "forced POP" : "automatic Steam",
+                     forced_pop ? " " + forced_pop->code + " (direct ping " +
+                                      std::to_string(forced_pop->direct_ping_ms) + " ms)"
+                                : std::string{});
     }
 
     void handle_transport_event(const TransportEvent& event) {
+        const std::string remote_label = steam_runtime_->user_label(event.remote_steam_id);
         if (event.type == TransportEvent::Type::connecting) {
-            spdlog::info("Accepting P2P connection {} from {}", event.connection,
-                         event.remote_steam_id);
+            spdlog::info("Accepting P2P connection {} from {} (state {} -> {})", event.connection,
+                         remote_label, steam_connection_state_name(event.old_state),
+                         steam_connection_state_name(event.state));
             return;
         }
         if (event.type == TransportEvent::Type::connected) {
-            spdlog::info("P2P connection {} with {} is connected", event.connection,
-                         event.remote_steam_id);
+            spdlog::info(
+                "P2P connection {} with {} is connected (state {} -> {}, relay POP {}, remote "
+                "POP {})",
+                event.connection, remote_label, steam_connection_state_name(event.old_state),
+                steam_connection_state_name(event.state), pop_label(event.relay_pop),
+                pop_label(event.remote_pop));
             if (options_.command == Command::host) {
                 create_host_session(event.connection, event.remote_steam_id);
             } else if (event.connection == client_connection_ &&
@@ -357,6 +408,14 @@ class Application::Impl final {
             return;
         }
         if (event.type == TransportEvent::Type::disconnected) {
+            spdlog::warn(
+                "P2P connection {} with {} failed (state {} -> {}, end_reason {} ({}), debug: "
+                "{}, relay POP {}, remote POP {}, details: {})",
+                event.connection, remote_label, steam_connection_state_name(event.old_state),
+                steam_connection_state_name(event.state), event.end_reason,
+                steam_connection_end_name(event.end_reason), diagnostic_text(event.debug_message),
+                pop_label(event.relay_pop), pop_label(event.remote_pop),
+                diagnostic_text(event.detailed_status));
             disconnect_session(event.connection,
                                event.debug_message.empty() ? "Steam P2P connection closed"
                                                            : event.debug_message,
@@ -387,6 +446,7 @@ class Application::Impl final {
     std::shared_ptr<TunnelSession> make_session(const SessionRole role,
                                                 const HSteamNetConnection connection,
                                                 const std::uint64_t remote_steam_id) {
+        const std::string remote_label = steam_runtime_->user_label(remote_steam_id);
         auto session = std::make_shared<TunnelSession>(
             io_context_, make_session_options(role, remote_steam_id),
             [this, connection](const std::span<const std::byte> wire) {
@@ -401,8 +461,8 @@ class Application::Impl final {
                     .message = std::move(message),
                 });
             },
-            [remote_steam_id](const SessionState state, const std::string& reason) {
-                spdlog::info("Session {} state {}: {}", remote_steam_id, state_name(state), reason);
+            [remote_label](const SessionState state, const std::string& reason) {
+                spdlog::info("Session {} state {}: {}", remote_label, state_name(state), reason);
             });
         session->start();
         return session;
@@ -420,7 +480,8 @@ class Application::Impl final {
             return;
         }
         sessions_.emplace(connection, make_session(SessionRole::host, connection, remote_steam_id));
-        spdlog::info("Created Host TunnelSession for SteamID {}", remote_steam_id);
+        spdlog::info("Created Host TunnelSession for Steam user {}",
+                     steam_runtime_->user_label(remote_steam_id));
     }
 
     void create_client_session(const HSteamNetConnection connection,
@@ -446,8 +507,13 @@ class Application::Impl final {
             });
 
         client_reconnect_attempt_ = 0U;
+        pop_fallback_active_ = false;
+        pop_discovery_deadline_.reset();
+        next_pop_attempt_.reset();
+        pop_candidates_.clear();
+        pop_candidate_index_ = 0U;
         std::cout << "Connected to lobby: " << client_lobby_id_ << '\n'
-                  << "Connected to host: " << client_host_id_ << '\n'
+                  << "Connected to host: " << steam_runtime_->user_label(client_host_id_) << '\n'
                   << "Local port selected: " << selected_port << '\n'
                   << "Minecraft server address: " << config_.client_bind_host << ':'
                   << selected_port << '\n'
@@ -461,8 +527,8 @@ class Application::Impl final {
         if (iterator != sessions_.end()) {
             const TunnelSessionStatistics stats = iterator->second->statistics();
             spdlog::info("Session {} closed: {}; TCP->Steam {}, Steam->TCP {} bytes",
-                         iterator->second->remote_steam_id(), reason, stats.tcp_to_steam_bytes,
-                         stats.steam_to_tcp_bytes);
+                         steam_runtime_->user_label(iterator->second->remote_steam_id()), reason,
+                         stats.tcp_to_steam_bytes, stats.steam_to_tcp_bytes);
             iterator->second->transport_disconnected(reason);
             sessions_.erase(iterator);
         }
@@ -474,7 +540,11 @@ class Application::Impl final {
                 tcp_server_.reset();
             }
             if (allow_client_reconnect && !stop_requested_) {
-                schedule_client_reconnect();
+                if (pop_fallback_active_) {
+                    schedule_next_pop_attempt();
+                } else {
+                    schedule_client_reconnect();
+                }
             }
         }
     }
@@ -500,13 +570,125 @@ class Application::Impl final {
 
     void schedule_client_reconnect() {
         if (client_reconnect_attempt_ >= reconnect_delays.size()) {
-            fail("P2P connection could not be restored after three attempts");
+            begin_pop_fallback();
             return;
         }
         const auto delay = reconnect_delays[client_reconnect_attempt_++];
         next_reconnect_ = std::chrono::steady_clock::now() + delay;
         spdlog::warn("P2P reconnect attempt {} scheduled in {} seconds", client_reconnect_attempt_,
                      delay.count());
+    }
+
+    void reset_pop_fallback() {
+        pop_fallback_active_ = false;
+        pop_discovery_deadline_.reset();
+        next_pop_attempt_.reset();
+        pop_candidates_.clear();
+        pop_candidate_index_ = 0U;
+        steam_transport_->force_relay_cluster({});
+    }
+
+    void begin_pop_fallback() {
+        if (pop_fallback_active_) {
+            schedule_next_pop_attempt();
+            return;
+        }
+        pop_fallback_active_ = true;
+        next_reconnect_.reset();
+        pop_candidates_.clear();
+        pop_candidate_index_ = 0U;
+        pop_discovery_deadline_ = std::chrono::steady_clock::now() + pop_discovery_timeout;
+        steam_transport_->prepare_relay_pop_discovery();
+        spdlog::warn(
+            "Automatic P2P connection and three reconnect attempts failed; discovering Steam "
+            "relay POPs for up to {} fallback attempts",
+            config_.pop_fallback_attempts);
+    }
+
+    void discover_pop_candidates() {
+        const RelayNetworkStatus status = steam_transport_->relay_network_status();
+        spdlog::info(
+            "Steam relay status: availability {} ({}), network config {} ({}), any relay {} "
+            "({}), ping measurement {}, debug: {}",
+            steam_networking_availability_name(status.availability),
+            static_cast<int>(status.availability),
+            steam_networking_availability_name(status.network_config),
+            static_cast<int>(status.network_config),
+            steam_networking_availability_name(status.any_relay),
+            static_cast<int>(status.any_relay),
+            status.ping_measurement_in_progress ? "in progress" : "complete",
+            diagnostic_text(status.debug_message));
+
+        pop_candidates_ = steam_transport_->ranked_relay_pops();
+        const std::size_t limit = std::min(pop_candidates_.size(),
+                                           static_cast<std::size_t>(config_.pop_fallback_attempts));
+        pop_candidates_.resize(limit);
+        pop_discovery_deadline_.reset();
+
+        if (pop_candidates_.empty()) {
+            fail("Steam returned no directly reachable relay POP clusters for P2P fallback");
+            return;
+        }
+
+        std::ostringstream summary;
+        for (std::size_t index = 0; index < pop_candidates_.size(); ++index) {
+            if (index != 0U) {
+                summary << ", ";
+            }
+            summary << pop_candidates_[index].code << '=' << pop_candidates_[index].direct_ping_ms
+                    << "ms";
+        }
+        spdlog::info("Selected {} best reachable Steam relay POP candidates: {}",
+                     pop_candidates_.size(), summary.str());
+        start_next_pop_connection();
+    }
+
+    void start_next_pop_connection() {
+        next_pop_attempt_.reset();
+        if (pop_candidate_index_ >= pop_candidates_.size()) {
+            fail("P2P connection could not be restored after automatic retries and " +
+                 std::to_string(pop_candidate_index_) + " forced POP fallback attempts");
+            return;
+        }
+
+        const RelayPopCandidate candidate = pop_candidates_[pop_candidate_index_++];
+        spdlog::warn("Starting forced POP fallback attempt {}/{} through {} (direct ping {} ms)",
+                     pop_candidate_index_, pop_candidates_.size(), candidate.code,
+                     candidate.direct_ping_ms);
+        try {
+            start_client_connection(candidate);
+        } catch (const std::exception& error) {
+            spdlog::error("Could not start forced POP fallback through {}: {}", candidate.code,
+                          error.what());
+            schedule_next_pop_attempt();
+        }
+    }
+
+    void schedule_next_pop_attempt() {
+        if (pop_candidate_index_ >= pop_candidates_.size()) {
+            fail("P2P connection could not be restored after automatic retries and " +
+                 std::to_string(pop_candidate_index_) + " forced POP fallback attempts");
+            return;
+        }
+        next_pop_attempt_ = std::chrono::steady_clock::now() + pop_retry_delay;
+        spdlog::warn("Next forced POP fallback attempt scheduled in {} second",
+                     pop_retry_delay.count());
+    }
+
+    void poll_pop_fallback() {
+        const auto now = std::chrono::steady_clock::now();
+        if (pop_discovery_deadline_) {
+            const RelayNetworkStatus status = steam_transport_->relay_network_status();
+            const bool ready = status.availability == k_ESteamNetworkingAvailability_Current &&
+                               !status.ping_measurement_in_progress;
+            if (ready || now >= *pop_discovery_deadline_) {
+                discover_pop_candidates();
+            }
+            return;
+        }
+        if (next_pop_attempt_ && now >= *next_pop_attempt_) {
+            start_next_pop_connection();
+        }
     }
 
     void poll_client_reconnect() {
@@ -612,6 +794,7 @@ class Application::Impl final {
             drain_transport_close_requests();
             drain_messages();
             poll_client_reconnect();
+            poll_pop_fallback();
             poll_console_input();
             std::this_thread::sleep_for(main_loop_interval);
         }
@@ -702,6 +885,11 @@ class Application::Impl final {
     std::uint64_t client_lobby_id_{};
     std::size_t client_reconnect_attempt_{};
     std::optional<std::chrono::steady_clock::time_point> next_reconnect_;
+    bool pop_fallback_active_{};
+    std::optional<std::chrono::steady_clock::time_point> pop_discovery_deadline_;
+    std::optional<std::chrono::steady_clock::time_point> next_pop_attempt_;
+    std::vector<RelayPopCandidate> pop_candidates_;
+    std::size_t pop_candidate_index_{};
     bool join_in_progress_{};
     bool lobby_prompt_visible_{};
     std::string lobby_input_;

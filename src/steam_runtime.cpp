@@ -8,6 +8,24 @@
 #include <utility>
 
 namespace steam_tunnel {
+namespace {
+
+std::string sanitize_persona_name(const char* value) {
+    if (value == nullptr || *value == '\0') {
+        return "unknown";
+    }
+
+    std::string result{value};
+    for (char& character : result) {
+        const auto byte = static_cast<unsigned char>(character);
+        if (byte < 0x20U || byte == 0x7FU) {
+            character = '?';
+        }
+    }
+    return result.empty() || result == "[unknown]" ? "unknown" : result;
+}
+
+} // namespace
 
 SteamRuntime::SteamRuntime(const std::filesystem::path& app_id_file,
                            const std::uint32_t expected_app_id) {
@@ -19,7 +37,7 @@ SteamRuntime::SteamRuntime(const std::filesystem::path& app_id_file,
 
     initialized_ = true;
     try {
-        if (SteamUtils() == nullptr || SteamUser() == nullptr ||
+        if (SteamUtils() == nullptr || SteamUser() == nullptr || SteamFriends() == nullptr ||
             SteamNetworkingSockets() == nullptr || SteamNetworkingUtils() == nullptr) {
             throw SteamRuntimeError("Steamworks returned an unavailable required interface");
         }
@@ -62,6 +80,23 @@ void SteamRuntime::run_callbacks() const {
 std::uint64_t SteamRuntime::current_user_id() const noexcept { return current_user_id_; }
 
 std::uint32_t SteamRuntime::app_id() const noexcept { return app_id_; }
+
+std::string SteamRuntime::persona_name(const std::uint64_t steam_id) const {
+    if (steam_id == 0U || SteamFriends() == nullptr) {
+        return "unknown";
+    }
+    if (steam_id == current_user_id_) {
+        return sanitize_persona_name(SteamFriends()->GetPersonaName());
+    }
+
+    const CSteamID user{steam_id};
+    SteamFriends()->RequestUserInformation(user, true);
+    return sanitize_persona_name(SteamFriends()->GetFriendPersonaName(user));
+}
+
+std::string SteamRuntime::user_label(const std::uint64_t steam_id) const {
+    return std::to_string(steam_id) + " (" + persona_name(steam_id) + ')';
+}
 
 void SteamRuntime::set_lobby_join_handler(LobbyJoinHandler handler) {
     lobby_join_handler_ = std::move(handler);

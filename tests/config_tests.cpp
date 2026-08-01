@@ -9,6 +9,18 @@ TEST_CASE("Missing configuration fields use safe defaults") {
     REQUIRE(config.minecraft_host == "127.0.0.1");
     REQUIRE(config.minecraft_port == 25565U);
     REQUIRE(config.max_clients == 8U);
+    REQUIRE(config.pop_fallback_attempts == 3U);
+}
+
+TEST_CASE("POP fallback attempt count is configurable") {
+    const steam_tunnel::AppConfig config =
+        steam_tunnel::parse_config(R"({"pop_fallback_attempts":5})");
+
+    REQUIRE(config.pop_fallback_attempts == 5U);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"pop_fallback_attempts":0})"),
+                      steam_tunnel::ConfigError);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"pop_fallback_attempts":11})"),
+                      steam_tunnel::ConfigError);
 }
 
 TEST_CASE("Minecraft destination and client capacity are configurable") {
