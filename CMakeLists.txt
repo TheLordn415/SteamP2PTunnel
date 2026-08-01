@@ -29,6 +29,7 @@ configure_file(
 add_library(steam_tunnel_core STATIC
     src/cli.cpp
     src/config.cpp
+    src/session_nonce.cpp
     src/tcp_connector.cpp
     src/tcp_server.cpp
     src/tunnel_protocol.cpp
@@ -45,6 +46,7 @@ target_link_libraries(steam_tunnel_core
     PUBLIC
         asio::asio
         CLI11::CLI11
+        bcrypt
         nlohmann_json::nlohmann_json
         spdlog::spdlog
 )
@@ -93,6 +95,36 @@ else()
     target_compile_options(steam_tunnel_steam PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+add_executable(steam-tunnel
+    src/application.cpp
+    src/logging.cpp
+    src/main.cpp
+)
+target_compile_features(steam-tunnel PRIVATE cxx_std_20)
+target_link_libraries(steam-tunnel
+    PRIVATE
+        steam_tunnel_core
+        steam_tunnel_steam
+)
+set_target_properties(steam-tunnel PROPERTIES OUTPUT_NAME "steam-tunnel")
+
+if(MSVC)
+    target_compile_options(steam-tunnel PRIVATE /W4 /permissive- /utf-8)
+    set_property(
+        TARGET steam-tunnel
+        PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
+else()
+    target_compile_options(steam-tunnel PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_custom_command(TARGET steam-tunnel POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:Steamworks::Steamworks>"
+        "$<TARGET_FILE_DIR:steam-tunnel>"
+    VERBATIM
+)
+
 if(STEAM_TUNNEL_BUILD_TESTS)
     include(CTest)
     find_package(Catch2 3 CONFIG REQUIRED)
@@ -101,6 +133,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/cli_tests.cpp
         tests/config_tests.cpp
         tests/lobby_metadata_tests.cpp
+        tests/session_nonce_tests.cpp
         tests/tcp_tests.cpp
         tests/tunnel_protocol_tests.cpp
         tests/tunnel_session_tests.cpp
@@ -131,4 +164,9 @@ if(STEAM_TUNNEL_BUILD_TESTS)
 
     include(Catch)
     catch_discover_tests(steam_tunnel_unit_tests)
+
+    add_test(NAME application_version COMMAND steam-tunnel version)
+    set_tests_properties(application_version PROPERTIES
+        PASS_REGULAR_EXPRESSION "Steam P2P Tunnel 0.1.0"
+    )
 endif()

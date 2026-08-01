@@ -64,7 +64,7 @@ MetadataValidationResult validate_lobby_metadata(const LobbyMetadata& actual,
         return {false, "Lobby session_nonce is invalid"};
     }
     if (actual.max_clients == 0U || actual.max_clients > 8U ||
-        actual.max_clients != expected.max_clients) {
+        (expected.max_clients != 0U && actual.max_clients != expected.max_clients)) {
         return {false, "Lobby max_clients is invalid"};
     }
     return {true, {}};
