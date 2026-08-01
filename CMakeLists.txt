@@ -125,6 +125,16 @@ add_custom_command(TARGET steam-tunnel POST_BUILD
     VERBATIM
 )
 
+install(TARGETS steam-tunnel RUNTIME DESTINATION .)
+install(FILES
+    "${Steamworks_ROOT}/redistributable_bin/win64/steam_api64.dll"
+    config/steam_appid.txt
+    config/config.example.json
+    LICENSES.txt
+    README.md
+    DESTINATION .
+)
+
 if(STEAM_TUNNEL_BUILD_TESTS)
     include(CTest)
     find_package(Catch2 3 CONFIG REQUIRED)
