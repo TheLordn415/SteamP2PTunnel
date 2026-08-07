@@ -13,8 +13,8 @@ struct AppConfig {
     std::uint32_t steam_app_id{480};
     std::string expected_project_id{"steam-network-lobby"};
     std::string lobby_type{"friends_only"};
-    std::string minecraft_host{"127.0.0.1"};
-    std::uint16_t minecraft_port{25565};
+    std::string target_host{"127.0.0.1"};
+    std::uint16_t target_port{25565};
     std::string client_bind_host{"127.0.0.1"};
     std::uint16_t client_port_range_start{25566};
     std::uint16_t client_port_range_end{25600};
@@ -48,6 +48,13 @@ class ConfigError final : public std::runtime_error {
  * @throws ConfigError if an existing file cannot be parsed or validated.
  */
 [[nodiscard]] AppConfig load_config(const std::filesystem::path& path);
+
+/**
+ * @brief Creates a complete default configuration when path does not exist.
+ * @param path Destination path. Existing files are preserved unchanged.
+ * @throws ConfigError if the missing file cannot be created or written.
+ */
+void create_default_config_if_missing(const std::filesystem::path& path);
 
 /**
  * @brief Validates all configuration invariants.

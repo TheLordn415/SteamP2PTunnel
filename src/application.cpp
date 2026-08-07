@@ -3,6 +3,7 @@
 #include "steam_tunnel/config.hpp"
 #include "steam_tunnel/lobby_manager.hpp"
 #include "steam_tunnel/logging.hpp"
+#include "steam_tunnel/runtime_paths.hpp"
 #include "steam_tunnel/session_nonce.hpp"
 #include "steam_tunnel/steam_runtime.hpp"
 #include "steam_tunnel/steam_transport.hpp"
@@ -17,13 +18,13 @@
 #include <conio.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -146,12 +147,14 @@ class Application::Impl final {
             return 0;
         }
 
-        config_ = load_config(options.config_path);
-        if (options.minecraft_host) {
-            config_.minecraft_host = *options.minecraft_host;
+        const RuntimePaths paths = resolve_runtime_paths(options.config_path);
+        create_default_config_if_missing(paths.config);
+        config_ = load_config(paths.config);
+        if (options.target_host) {
+            config_.target_host = *options.target_host;
         }
-        if (options.minecraft_port) {
-            config_.minecraft_port = *options.minecraft_port;
+        if (options.target_port) {
+            config_.target_port = *options.target_port;
         }
         validate_config(config_);
 
@@ -160,9 +163,8 @@ class Application::Impl final {
         spdlog::info("Starting Steam P2P Tunnel {}", application_version);
 
         try {
-            const std::filesystem::path app_id_file =
-                std::filesystem::current_path() / "steam_appid.txt";
-            steam_runtime_ = std::make_unique<SteamRuntime>(app_id_file, config_.steam_app_id);
+            steam_runtime_ =
+                std::make_unique<SteamRuntime>(paths.steam_app_id, config_.steam_app_id);
             spdlog::info("Steam AppID: {} (Spacewar)", steam_runtime_->app_id());
             spdlog::info("Steam user: {}",
                          steam_runtime_->user_label(steam_runtime_->current_user_id()));
@@ -250,7 +252,7 @@ class Application::Impl final {
             .project_id = config_.expected_project_id,
             .protocol_version = std::to_string(TunnelProtocol::version),
             .application_version = std::string{application_version},
-            .tunnel_type = "minecraft-java",
+            .tunnel_type = "tcp",
             .host_steam_id = steam_runtime_->current_user_id(),
             .session_status = "waiting",
             .session_nonce = encode_session_nonce(session_nonce_),
@@ -273,7 +275,7 @@ class Application::Impl final {
                   << "Steam AppID: " << config_.steam_app_id << " (Spacewar)\n"
                   << "Steam user: " << steam_runtime_->user_label(steam_runtime_->current_user_id())
                   << '\n'
-                  << "Minecraft target: " << config_.minecraft_host << ':' << config_.minecraft_port
+                  << "Target TCP server: " << config_.target_host << ':' << config_.target_port
                   << '\n';
 
         lobby_manager_->create_lobby(metadata, [this](const std::uint64_t lobby_id,
@@ -328,7 +330,7 @@ class Application::Impl final {
                         .project_id = config_.expected_project_id,
                         .protocol_version = std::to_string(TunnelProtocol::version),
                         .application_version = std::string{application_version},
-                        .tunnel_type = "minecraft-java",
+                        .tunnel_type = "tcp",
                         .host_steam_id = lobby_manager_->owner_id(),
                         .session_status = {},
                         .session_nonce = {},
@@ -435,8 +437,8 @@ class Application::Impl final {
                     application_version_patch,
                 },
             .session_nonce = session_nonce_,
-            .minecraft_host = config_.minecraft_host,
-            .minecraft_port = config_.minecraft_port,
+            .target_host = config_.target_host,
+            .target_port = config_.target_port,
             .handshake_timeout = std::chrono::seconds{config_.handshake_timeout_seconds},
             .idle_timeout = std::chrono::seconds{config_.idle_timeout_seconds},
             .queue_limit_bytes = static_cast<std::size_t>(config_.send_queue_limit_bytes),
@@ -502,7 +504,7 @@ class Application::Impl final {
                 const std::shared_ptr<TunnelSession> active_session = weak_session.lock();
                 if (!active_session ||
                     !active_session->try_attach_client_socket(std::move(socket))) {
-                    spdlog::warn("Rejected an additional local Minecraft TCP connection");
+                    spdlog::warn("Rejected an additional local TCP connection");
                 }
             });
 
@@ -515,7 +517,7 @@ class Application::Impl final {
         std::cout << "Connected to lobby: " << client_lobby_id_ << '\n'
                   << "Connected to host: " << steam_runtime_->user_label(client_host_id_) << '\n'
                   << "Local port selected: " << selected_port << '\n'
-                  << "Minecraft server address: " << config_.client_bind_host << ':'
+                  << "Local TCP server address: " << config_.client_bind_host << ':'
                   << selected_port << '\n'
                   << "Tunnel is ready. Keep this terminal open.\n";
         spdlog::info("Client listener selected {}:{}", config_.client_bind_host, selected_port);

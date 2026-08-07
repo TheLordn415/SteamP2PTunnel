@@ -41,10 +41,10 @@ enum class SessionState {
 struct TunnelSessionOptions {
     SessionRole role{};
     std::uint64_t remote_steam_id{};
-    SemanticVersion application_version{0, 1, 0};
+    SemanticVersion application_version{0, 2, 0};
     std::array<std::uint8_t, 16> session_nonce{};
-    std::string minecraft_host{"127.0.0.1"};
-    std::uint16_t minecraft_port{25565};
+    std::string target_host{"127.0.0.1"};
+    std::uint16_t target_port{25565};
     std::chrono::seconds handshake_timeout{10};
     std::chrono::seconds idle_timeout{60};
     std::size_t queue_limit_bytes{4U * 1024U * 1024U};
@@ -56,7 +56,7 @@ struct TunnelSessionStatistics {
     std::uint64_t steam_to_tcp_bytes{};
 };
 
-/** @brief Bridges one Steam P2P connection and one active Minecraft TCP stream. */
+/** @brief Bridges one Steam P2P connection and one active local TCP stream. */
 class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   public:
     using SendHandler = std::function<void(std::span<const std::byte>)>;
@@ -76,7 +76,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void start();
 
     /**
-     * @brief Attaches a newly accepted local Minecraft socket in Client mode.
+     * @brief Attaches a newly accepted local TCP socket in Client mode.
      * @return false when another stream is active or the session is not a Client session.
      */
     [[nodiscard]] bool try_attach_client_socket(asio::ip::tcp::socket socket);

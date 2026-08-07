@@ -28,21 +28,21 @@ CliOptions parse_cli(std::vector<std::string> arguments) {
     normalize_connect_lobby(arguments);
 
     CliOptions result;
-    std::string config_path = result.config_path.string();
-    std::string minecraft_host;
-    std::uint16_t minecraft_port{};
+    std::string config_path;
+    std::string target_host;
+    std::uint16_t target_port{};
     std::uint64_t lobby_id{};
     std::uint16_t local_port{};
 
     CLI::App app{"TCP tunnel over SteamNetworkingSockets", "steam-tunnel"};
     app.require_subcommand(1, 1);
-    app.add_option("--config", config_path, "Path to config.json");
+    CLI::Option* config_option = app.add_option("--config", config_path, "Path to config.json");
 
     CLI::App* host = app.add_subcommand("host", "Create a Steam Lobby and host a tunnel");
-    CLI::Option* minecraft_host_option =
-        host->add_option("--minecraft-host", minecraft_host, "Minecraft Server host");
-    CLI::Option* minecraft_port_option =
-        host->add_option("--minecraft-port", minecraft_port, "Minecraft Server port")
+    CLI::Option* target_host_option =
+        host->add_option("--target-host", target_host, "Target TCP server host");
+    CLI::Option* target_port_option =
+        host->add_option("--target-port", target_port, "Target TCP server port")
             ->check(CLI::Range(1, 65535));
     host->fallthrough();
 
@@ -72,15 +72,17 @@ CliOptions parse_cli(std::vector<std::string> arguments) {
         throw CliError(error.what());
     }
 
-    result.config_path = config_path;
+    if (config_option->count() != 0U) {
+        result.config_path = std::filesystem::path{config_path};
+    }
 
     if (*host) {
         result.command = Command::host;
-        if (minecraft_host_option->count() != 0U) {
-            result.minecraft_host = std::move(minecraft_host);
+        if (target_host_option->count() != 0U) {
+            result.target_host = std::move(target_host);
         }
-        if (minecraft_port_option->count() != 0U) {
-            result.minecraft_port = minecraft_port;
+        if (target_port_option->count() != 0U) {
+            result.target_port = target_port;
         }
     } else if (*client) {
         result.command = Command::client;

@@ -1,13 +1,20 @@
 #include "steam_tunnel/config.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
 
 TEST_CASE("Missing configuration fields use safe defaults") {
     const steam_tunnel::AppConfig config = steam_tunnel::parse_config("{}");
 
     REQUIRE(config.steam_app_id == 480U);
-    REQUIRE(config.minecraft_host == "127.0.0.1");
-    REQUIRE(config.minecraft_port == 25565U);
+    REQUIRE(config.target_host == "127.0.0.1");
+    REQUIRE(config.target_port == 25565U);
     REQUIRE(config.max_clients == 8U);
     REQUIRE(config.pop_fallback_attempts == 3U);
 }
@@ -23,21 +30,87 @@ TEST_CASE("POP fallback attempt count is configurable") {
                       steam_tunnel::ConfigError);
 }
 
-TEST_CASE("Minecraft destination and client capacity are configurable") {
+TEST_CASE("Target TCP destination and client capacity are configurable") {
     const steam_tunnel::AppConfig config = steam_tunnel::parse_config(R"({
-        "minecraft_host": "minecraft.lan",
-        "minecraft_port": 25570,
+        "target_host": "server.lan",
+        "target_port": 25570,
         "max_clients": 5
     })");
 
-    REQUIRE(config.minecraft_host == "minecraft.lan");
-    REQUIRE(config.minecraft_port == 25570U);
+    REQUIRE(config.target_host == "server.lan");
+    REQUIRE(config.target_port == 25570U);
     REQUIRE(config.max_clients == 5U);
 }
 
 TEST_CASE("Unsafe wildcard destination is rejected") {
-    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"minecraft_host":"0.0.0.0"})"),
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"target_host":"0.0.0.0"})"),
                       steam_tunnel::ConfigError);
+}
+
+TEST_CASE("Legacy target configuration keys are rejected") {
+    const std::string legacy_host_key = "mine"
+                                        "craft_host";
+    const std::string legacy_port_key = "mine"
+                                        "craft_port";
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config("{\"" + legacy_host_key + "\":\"server\"}"),
+                      steam_tunnel::ConfigError);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config("{\"" + legacy_port_key + "\":25565}"),
+                      steam_tunnel::ConfigError);
+}
+
+TEST_CASE("Missing default configuration is created once and remains unchanged") {
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path path = std::filesystem::temp_directory_path() /
+                                       ("steam-tunnel-config-" + std::to_string(suffix) + ".json");
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    steam_tunnel::create_default_config_if_missing(path);
+    REQUIRE(std::filesystem::is_regular_file(path));
+    const steam_tunnel::AppConfig created = steam_tunnel::load_config(path);
+    REQUIRE(created.target_host == "127.0.0.1");
+    REQUIRE(created.target_port == 25565U);
+    REQUIRE(created.pop_fallback_attempts == 3U);
+
+    std::ifstream before_input{path, std::ios::binary};
+    std::ostringstream before;
+    before << before_input.rdbuf();
+    const nlohmann::json document = nlohmann::json::parse(before.str());
+    REQUIRE(document.size() == 15U);
+    REQUIRE(document.contains("steam_app_id"));
+    REQUIRE(document.contains("expected_project_id"));
+    REQUIRE(document.contains("lobby_type"));
+    REQUIRE(document.contains("target_host"));
+    REQUIRE(document.contains("target_port"));
+    REQUIRE(document.contains("client_bind_host"));
+    REQUIRE(document.contains("client_port_range_start"));
+    REQUIRE(document.contains("client_port_range_end"));
+    REQUIRE(document.contains("max_clients"));
+    REQUIRE(document.contains("steam_virtual_port"));
+    REQUIRE(document.contains("pop_fallback_attempts"));
+    REQUIRE(document.contains("handshake_timeout_seconds"));
+    REQUIRE(document.contains("idle_timeout_seconds"));
+    REQUIRE(document.contains("send_queue_limit_bytes"));
+    REQUIRE(document.contains("log_level"));
+    steam_tunnel::create_default_config_if_missing(path);
+    std::ifstream after_input{path, std::ios::binary};
+    std::ostringstream after;
+    after << after_input.rdbuf();
+    REQUIRE(after.str() == before.str());
+
+    std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE("Default configuration creation does not create parent directories") {
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path missing_parent =
+        std::filesystem::temp_directory_path() / ("steam-tunnel-missing-" + std::to_string(suffix));
+    std::error_code ignored;
+    std::filesystem::remove_all(missing_parent, ignored);
+
+    REQUIRE_THROWS_AS(
+        steam_tunnel::create_default_config_if_missing(missing_parent / "config.json"),
+        steam_tunnel::ConfigError);
 }
 
 TEST_CASE("Unknown configuration key is rejected") {

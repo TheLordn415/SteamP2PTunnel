@@ -20,7 +20,7 @@ struct TcpConnectResult {
     std::optional<asio::ip::tcp::socket> socket;
 };
 
-/** @brief Resolves and connects to the Host-configured Minecraft Server with a timeout. */
+/** @brief Resolves and connects to the Host-configured target TCP server with a timeout. */
 class TcpConnector final : public std::enable_shared_from_this<TcpConnector> {
   public:
     using CompletionHandler = std::function<void(TcpConnectResult)>;

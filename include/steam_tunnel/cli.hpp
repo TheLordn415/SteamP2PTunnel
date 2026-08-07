@@ -20,9 +20,9 @@ enum class Command {
 /** @brief Validated command-line values used to configure the application. */
 struct CliOptions {
     Command command{};
-    std::filesystem::path config_path{"config.json"};
-    std::optional<std::string> minecraft_host;
-    std::optional<std::uint16_t> minecraft_port;
+    std::optional<std::filesystem::path> config_path;
+    std::optional<std::string> target_host;
+    std::optional<std::uint16_t> target_port;
     std::optional<std::uint64_t> lobby_id;
     std::optional<std::uint16_t> local_port;
 };

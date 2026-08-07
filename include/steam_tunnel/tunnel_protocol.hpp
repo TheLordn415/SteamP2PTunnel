@@ -37,7 +37,7 @@ struct Frame {
     std::vector<std::byte> payload;
 };
 
-/** @brief Handshake request fields for opening one Minecraft stream. */
+/** @brief Handshake request fields for opening one TCP stream. */
 struct HandshakeRequest {
     SemanticVersion application_version;
     std::uint8_t tunnel_type{1};

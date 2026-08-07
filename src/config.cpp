@@ -20,8 +20,8 @@ constexpr std::array<std::string_view, 14> allowed_keys{
     "steam_app_id",
     "expected_project_id",
     "lobby_type",
-    "minecraft_host",
-    "minecraft_port",
+    "target_host",
+    "target_port",
     "client_bind_host",
     "client_port_range_start",
     "client_port_range_end",
@@ -71,13 +71,13 @@ std::string read_string(const Json& object, const char* key, std::string current
     return object.at(key).get<std::string>();
 }
 
-void validate_minecraft_host(const std::string& host) {
+void validate_target_host(const std::string& host) {
     if (host.empty()) {
-        throw ConfigError("minecraft_host must not be empty");
+        throw ConfigError("target_host must not be empty");
     }
     for (const unsigned char character : host) {
         if (character <= 0x20U || character == 0x7FU) {
-            throw ConfigError("minecraft_host contains whitespace or control characters");
+            throw ConfigError("target_host contains whitespace or control characters");
         }
     }
 
@@ -87,11 +87,32 @@ void validate_minecraft_host(const std::string& host) {
         return;
     }
     if (address.is_unspecified() || address.is_multicast()) {
-        throw ConfigError("minecraft_host must be a unicast destination");
+        throw ConfigError("target_host must be a unicast destination");
     }
     if (address.is_v4() && address.to_v4() == asio::ip::address_v4::broadcast()) {
-        throw ConfigError("minecraft_host must not be the broadcast address");
+        throw ConfigError("target_host must not be the broadcast address");
     }
+}
+
+Json default_config_json() {
+    const AppConfig config;
+    return Json{
+        {"steam_app_id", config.steam_app_id},
+        {"expected_project_id", config.expected_project_id},
+        {"lobby_type", config.lobby_type},
+        {"target_host", config.target_host},
+        {"target_port", config.target_port},
+        {"client_bind_host", config.client_bind_host},
+        {"client_port_range_start", config.client_port_range_start},
+        {"client_port_range_end", config.client_port_range_end},
+        {"max_clients", config.max_clients},
+        {"steam_virtual_port", config.steam_virtual_port},
+        {"pop_fallback_attempts", config.pop_fallback_attempts},
+        {"handshake_timeout_seconds", config.handshake_timeout_seconds},
+        {"idle_timeout_seconds", config.idle_timeout_seconds},
+        {"send_queue_limit_bytes", config.send_queue_limit_bytes},
+        {"log_level", config.log_level},
+    };
 }
 
 } // namespace
@@ -118,8 +139,8 @@ AppConfig parse_config(const std::string_view text) {
     config.expected_project_id =
         read_string(object, "expected_project_id", std::move(config.expected_project_id));
     config.lobby_type = read_string(object, "lobby_type", std::move(config.lobby_type));
-    config.minecraft_host = read_string(object, "minecraft_host", std::move(config.minecraft_host));
-    config.minecraft_port = read_unsigned(object, "minecraft_port", config.minecraft_port);
+    config.target_host = read_string(object, "target_host", std::move(config.target_host));
+    config.target_port = read_unsigned(object, "target_port", config.target_port);
     config.client_bind_host =
         read_string(object, "client_bind_host", std::move(config.client_bind_host));
     config.client_port_range_start =
@@ -164,6 +185,27 @@ AppConfig load_config(const std::filesystem::path& path) {
     return parse_config(contents.str());
 }
 
+void create_default_config_if_missing(const std::filesystem::path& path) {
+    std::error_code error;
+    const bool exists = std::filesystem::exists(path, error);
+    if (error) {
+        throw ConfigError("Cannot inspect configuration path: " + error.message());
+    }
+    if (exists) {
+        return;
+    }
+
+    std::ofstream output{path, std::ios::binary | std::ios::out};
+    if (!output) {
+        throw ConfigError("Cannot create default configuration file: " + path.string());
+    }
+    output << default_config_json().dump(2) << '\n';
+    output.flush();
+    if (!output) {
+        throw ConfigError("Cannot write default configuration file: " + path.string());
+    }
+}
+
 void validate_config(const AppConfig& config) {
     if (config.steam_app_id != 480U) {
         throw ConfigError("steam_app_id must be 480 for the Spacewar prototype");
@@ -172,14 +214,14 @@ void validate_config(const AppConfig& config) {
         throw ConfigError("expected_project_id must be steam-network-lobby");
     }
     if (config.lobby_type != "friends_only") {
-        throw ConfigError("lobby_type must be friends_only in version 0.1.0");
+        throw ConfigError("lobby_type must be friends_only in version 0.2.0");
     }
-    validate_minecraft_host(config.minecraft_host);
-    if (config.minecraft_port == 0U) {
-        throw ConfigError("minecraft_port must be between 1 and 65535");
+    validate_target_host(config.target_host);
+    if (config.target_port == 0U) {
+        throw ConfigError("target_port must be between 1 and 65535");
     }
     if (config.client_bind_host != "127.0.0.1") {
-        throw ConfigError("client_bind_host must be 127.0.0.1 in version 0.1.0");
+        throw ConfigError("client_bind_host must be 127.0.0.1 in version 0.2.0");
     }
     if (config.client_port_range_start == 0U ||
         config.client_port_range_start > config.client_port_range_end) {

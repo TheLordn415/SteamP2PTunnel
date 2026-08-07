@@ -17,7 +17,7 @@
 namespace steam_tunnel {
 namespace {
 
-constexpr std::uint8_t minecraft_java_tunnel_type = 1;
+constexpr std::uint8_t tcp_tunnel_type = 1;
 constexpr std::uint16_t handshake_rejected = 1;
 constexpr std::uint16_t backend_unavailable = 2;
 constexpr std::uint16_t close_normal = 0;
@@ -52,7 +52,7 @@ TunnelSession::TunnelSession(asio::io_context& io_context, TunnelSessionOptions 
         !close_transport_handler_) {
         throw std::invalid_argument("TunnelSession requires valid peer and transport callbacks");
     }
-    if (options_.minecraft_host.empty() || options_.minecraft_port == 0U ||
+    if (options_.target_host.empty() || options_.target_port == 0U ||
         options_.handshake_timeout <= std::chrono::seconds::zero() ||
         options_.idle_timeout < options_.handshake_timeout ||
         options_.queue_limit_bytes < TunnelProtocol::max_data_payload_size) {
@@ -86,10 +86,10 @@ bool TunnelSession::try_attach_client_socket(asio::ip::tcp::socket socket) {
             return;
         }
         self->tcp_socket_.emplace(std::move(socket));
-        self->update_state(SessionState::handshaking, "Local Minecraft client connected");
+        self->update_state(SessionState::handshaking, "Local TCP client connected");
         const HandshakeRequest request{
             .application_version = self->options_.application_version,
-            .tunnel_type = minecraft_java_tunnel_type,
+            .tunnel_type = tcp_tunnel_type,
             .session_nonce = self->options_.session_nonce,
         };
         if (self->send_frame(TunnelProtocol::make_handshake_request(request))) {
@@ -182,8 +182,7 @@ void TunnelSession::handle_handshake_request(const Frame& frame) {
 
     const HandshakeRequest request = TunnelProtocol::parse_handshake_request(frame);
     if (request.application_version != options_.application_version ||
-        request.tunnel_type != minecraft_java_tunnel_type ||
-        request.session_nonce != options_.session_nonce) {
+        request.tunnel_type != tcp_tunnel_type || request.session_nonce != options_.session_nonce) {
         static_cast<void>(send_frame(TunnelProtocol::make_handshake_response(
             0U, HandshakeResponse{.result_code = handshake_rejected,
                                   .message = "Handshake identity or version mismatch"})));
@@ -191,7 +190,7 @@ void TunnelSession::handle_handshake_request(const Frame& frame) {
         return;
     }
 
-    update_state(SessionState::handshaking, "Opening Minecraft Server connection");
+    update_state(SessionState::handshaking, "Opening target TCP server connection");
     begin_host_backend_connect();
 }
 
@@ -251,7 +250,7 @@ void TunnelSession::begin_host_backend_connect() {
     connector_ = std::make_shared<TcpConnector>(io_context_);
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     connector_->connect(
-        options_.minecraft_host, options_.minecraft_port, options_.handshake_timeout,
+        options_.target_host, options_.target_port, options_.handshake_timeout,
         [self](TcpConnectResult result) mutable {
             asio::post(self->strand_, [self, result = std::move(result)]() mutable {
                 if (self->state_ != SessionState::handshaking) {
@@ -263,8 +262,8 @@ void TunnelSession::begin_host_backend_connect() {
                 if (result.error || !result.socket) {
                     const std::string message =
                         result.error
-                            ? portable_error_message("Minecraft Server unavailable", result.error)
-                            : "Minecraft Server connection returned no socket";
+                            ? portable_error_message("Target TCP server unavailable", result.error)
+                            : "Target TCP server connection returned no socket";
                     static_cast<void>(self->send_frame(TunnelProtocol::make_handshake_response(
                         0U, HandshakeResponse{
                                 .result_code = backend_unavailable,
@@ -284,7 +283,7 @@ void TunnelSession::begin_host_backend_connect() {
                         self->stream_id_, HandshakeResponse{.result_code = 0, .message = {}}))) {
                     return;
                 }
-                self->update_state(SessionState::active, "Minecraft Server connected");
+                self->update_state(SessionState::active, "Target TCP server connected");
                 self->begin_tcp_read();
             });
         });

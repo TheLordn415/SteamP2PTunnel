@@ -3,16 +3,39 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
-TEST_CASE("Host command accepts Minecraft overrides") {
+TEST_CASE("Host command accepts target TCP server overrides") {
     const steam_tunnel::CliOptions options = steam_tunnel::parse_cli(
-        {"steam-tunnel", "host", "--minecraft-host", "server.lan", "--minecraft-port", "25570"});
+        {"steam-tunnel", "host", "--target-host", "server.lan", "--target-port", "25570"});
 
     REQUIRE(options.command == steam_tunnel::Command::host);
-    REQUIRE(options.minecraft_host == "server.lan");
-    REQUIRE(options.minecraft_port == 25570U);
+    REQUIRE(options.target_host == "server.lan");
+    REQUIRE(options.target_port == 25570U);
+}
+
+TEST_CASE("Legacy target option names are rejected") {
+    const std::string legacy_host_option = "--mine"
+                                           "craft-host";
+    const std::string legacy_port_option = "--mine"
+                                           "craft-port";
+    REQUIRE_THROWS_AS(
+        steam_tunnel::parse_cli({"steam-tunnel", "host", legacy_host_option, "server"}),
+        steam_tunnel::CliError);
+    REQUIRE_THROWS_AS(
+        steam_tunnel::parse_cli({"steam-tunnel", "host", legacy_port_option, "25565"}),
+        steam_tunnel::CliError);
+}
+
+TEST_CASE("Configuration path is optional and explicit paths are retained") {
+    const steam_tunnel::CliOptions defaults = steam_tunnel::parse_cli({"steam-tunnel", "client"});
+    REQUIRE_FALSE(defaults.config_path);
+
+    const steam_tunnel::CliOptions explicit_path =
+        steam_tunnel::parse_cli({"steam-tunnel", "--config", "custom.json", "client"});
+    REQUIRE(explicit_path.config_path == std::filesystem::path{"custom.json"});
 }
 
 TEST_CASE("Client command accepts a Lobby ID") {

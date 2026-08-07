@@ -64,7 +64,7 @@ TEST_CASE("Client session emits a validated handshake for a local TCP connection
     REQUIRE_FALSE(sent_messages.empty());
     const steam_tunnel::Frame handshake =
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.front());
-    constexpr steam_tunnel::SemanticVersion expected_version{0, 1, 0};
+    constexpr steam_tunnel::SemanticVersion expected_version{0, 2, 0};
     REQUIRE(handshake.type == steam_tunnel::FrameType::handshake_request);
     REQUIRE(steam_tunnel::TunnelProtocol::parse_handshake_request(handshake).application_version ==
             expected_version);
@@ -90,7 +90,7 @@ TEST_CASE("Host session rejects a handshake with the wrong nonce") {
     session->start();
 
     steam_tunnel::HandshakeRequest request{
-        .application_version = {0, 1, 0},
+        .application_version = {0, 2, 0},
         .tunnel_type = 1,
         .session_nonce = {},
     };
@@ -107,13 +107,13 @@ TEST_CASE("Host session rejects a handshake with the wrong nonce") {
     REQUIRE(response.type == steam_tunnel::FrameType::handshake_response);
 }
 
-TEST_CASE("Host session opens an independent Minecraft Server connection") {
+TEST_CASE("Host session opens an independent target TCP server connection") {
     asio::io_context io_context;
-    asio::ip::tcp::acceptor minecraft_server{
+    asio::ip::tcp::acceptor target_server{
         io_context, asio::ip::tcp::endpoint{asio::ip::address_v4::loopback(), 0}};
     bool backend_connected = false;
     std::optional<asio::ip::tcp::socket> backend_socket;
-    minecraft_server.async_accept([&](const std::error_code& error, asio::ip::tcp::socket socket) {
+    target_server.async_accept([&](const std::error_code& error, asio::ip::tcp::socket socket) {
         backend_connected = !error;
         if (!error) {
             backend_socket.emplace(std::move(socket));
@@ -122,7 +122,7 @@ TEST_CASE("Host session opens an independent Minecraft Server connection") {
 
     steam_tunnel::TunnelSessionOptions options = client_options();
     options.role = steam_tunnel::SessionRole::host;
-    options.minecraft_port = minecraft_server.local_endpoint().port();
+    options.target_port = target_server.local_endpoint().port();
     std::vector<std::vector<std::byte>> sent_messages;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, options,
@@ -156,7 +156,7 @@ TEST_CASE("Host session opens an independent Minecraft Server connection") {
     io_context.run_for(std::chrono::milliseconds{20});
 }
 
-TEST_CASE("Host session returns to waiting when Minecraft Server is unavailable") {
+TEST_CASE("Host session returns to waiting when target TCP server is unavailable") {
     asio::io_context io_context;
     asio::ip::tcp::acceptor reservation{
         io_context, asio::ip::tcp::endpoint{asio::ip::address_v4::loopback(), 0}};
@@ -165,7 +165,7 @@ TEST_CASE("Host session returns to waiting when Minecraft Server is unavailable"
 
     steam_tunnel::TunnelSessionOptions options = client_options();
     options.role = steam_tunnel::SessionRole::host;
-    options.minecraft_port = unavailable_port;
+    options.target_port = unavailable_port;
     options.handshake_timeout = std::chrono::seconds{1};
     std::vector<std::vector<std::byte>> sent_messages;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
@@ -197,28 +197,27 @@ TEST_CASE("Host session returns to waiting when Minecraft Server is unavailable"
     io_context.run_for(std::chrono::milliseconds{20});
 }
 
-TEST_CASE("Two Host sessions connect to Minecraft independently") {
+TEST_CASE("Two Host sessions connect to target TCP server independently") {
     asio::io_context io_context;
-    asio::ip::tcp::acceptor minecraft_server{
+    asio::ip::tcp::acceptor target_server{
         io_context, asio::ip::tcp::endpoint{asio::ip::address_v4::loopback(), 0}};
     std::vector<asio::ip::tcp::socket> backend_sockets;
     std::function<void()> accept_next;
     accept_next = [&] {
-        minecraft_server.async_accept(
-            [&](const std::error_code& error, asio::ip::tcp::socket socket) {
-                if (!error) {
-                    backend_sockets.push_back(std::move(socket));
-                    if (backend_sockets.size() < 2U) {
-                        accept_next();
-                    }
+        target_server.async_accept([&](const std::error_code& error, asio::ip::tcp::socket socket) {
+            if (!error) {
+                backend_sockets.push_back(std::move(socket));
+                if (backend_sockets.size() < 2U) {
+                    accept_next();
                 }
-            });
+            }
+        });
     };
     accept_next();
 
     steam_tunnel::TunnelSessionOptions first_options = client_options();
     first_options.role = steam_tunnel::SessionRole::host;
-    first_options.minecraft_port = minecraft_server.local_endpoint().port();
+    first_options.target_port = target_server.local_endpoint().port();
     steam_tunnel::TunnelSessionOptions second_options = first_options;
     second_options.remote_steam_id += 1U;
 
@@ -264,7 +263,7 @@ TEST_CASE("Active client session forwards bytes in both directions") {
         [] { return 0U; }, [](int, std::string) {});
     session->start();
 
-    auto [local_socket, minecraft_socket] = make_socket_pair(io_context);
+    auto [local_socket, target_socket] = make_socket_pair(io_context);
     REQUIRE(session->try_attach_client_socket(std::move(local_socket)));
     io_context.run_for(std::chrono::milliseconds{10});
 
@@ -279,7 +278,7 @@ TEST_CASE("Active client session forwards bytes in both directions") {
 
     const std::array<std::byte, 4> outbound{std::byte{0x01}, std::byte{0x02}, std::byte{0x03},
                                             std::byte{0x04}};
-    asio::write(minecraft_socket, asio::buffer(outbound));
+    asio::write(target_socket, asio::buffer(outbound));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{20});
 
@@ -303,7 +302,7 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     io_context.run_for(std::chrono::milliseconds{20});
 
     std::array<std::byte, 3> received{};
-    asio::read(minecraft_socket, asio::buffer(received));
+    asio::read(target_socket, asio::buffer(received));
     REQUIRE(std::ranges::equal(received, inbound_payload));
 
     const steam_tunnel::TunnelSessionStatistics statistics = session->statistics();
@@ -326,7 +325,7 @@ TEST_CASE("Client session accepts a new local stream after the previous stream c
         [] { return 0U; }, [](int, std::string) {});
     session->start();
 
-    auto [first_local, first_minecraft] = make_socket_pair(io_context);
+    auto [first_local, first_target] = make_socket_pair(io_context);
     REQUIRE(session->try_attach_client_socket(std::move(first_local)));
     io_context.run_for(std::chrono::milliseconds{10});
     constexpr std::uint32_t first_stream = 41U;
@@ -344,7 +343,7 @@ TEST_CASE("Client session accepts a new local stream after the previous stream c
     io_context.run_for(std::chrono::milliseconds{10});
     REQUIRE(session->state() == steam_tunnel::SessionState::waiting);
 
-    auto [second_local, second_minecraft] = make_socket_pair(io_context);
+    auto [second_local, second_target] = make_socket_pair(io_context);
     REQUIRE(session->try_attach_client_socket(std::move(second_local)));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{10});
@@ -357,8 +356,8 @@ TEST_CASE("Client session accepts a new local stream after the previous stream c
 
     REQUIRE(session->state() == steam_tunnel::SessionState::active);
     REQUIRE(sent_messages.size() >= 2U);
-    static_cast<void>(first_minecraft);
-    static_cast<void>(second_minecraft);
+    static_cast<void>(first_target);
+    static_cast<void>(second_target);
 
     session->stop();
     io_context.restart();
@@ -378,7 +377,7 @@ TEST_CASE("Steam send queue overflow closes only the active client stream") {
         [&] { return options.queue_limit_bytes; }, [](int, std::string) {});
     session->start();
 
-    auto [local_socket, minecraft_socket] = make_socket_pair(io_context);
+    auto [local_socket, target_socket] = make_socket_pair(io_context);
     REQUIRE(session->try_attach_client_socket(std::move(local_socket)));
     io_context.run_for(std::chrono::milliseconds{10});
     session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
@@ -393,7 +392,7 @@ TEST_CASE("Steam send queue overflow closes only the active client stream") {
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.back());
     REQUIRE(close.type == steam_tunnel::FrameType::close);
     REQUIRE(steam_tunnel::TunnelProtocol::parse_close(close).code == 2U);
-    static_cast<void>(minecraft_socket);
+    static_cast<void>(target_socket);
 
     session->stop();
     io_context.restart();
@@ -417,11 +416,11 @@ TEST_CASE("Steam transport disconnect stops the session without a close callback
 
 TEST_CASE("Client and Host sessions bridge a local TCP echo through a test transport") {
     asio::io_context io_context;
-    asio::ip::tcp::acceptor minecraft_server{
+    asio::ip::tcp::acceptor target_server{
         io_context, asio::ip::tcp::endpoint{asio::ip::address_v4::loopback(), 0}};
     std::optional<asio::ip::tcp::socket> backend_socket;
     std::array<std::byte, 64> echo_buffer{};
-    minecraft_server.async_accept([&](const std::error_code& error, asio::ip::tcp::socket socket) {
+    target_server.async_accept([&](const std::error_code& error, asio::ip::tcp::socket socket) {
         if (error) {
             return;
         }
@@ -438,7 +437,7 @@ TEST_CASE("Client and Host sessions bridge a local TCP echo through a test trans
 
     steam_tunnel::TunnelSessionOptions host_options = client_options();
     host_options.role = steam_tunnel::SessionRole::host;
-    host_options.minecraft_port = minecraft_server.local_endpoint().port();
+    host_options.target_port = target_server.local_endpoint().port();
     std::shared_ptr<steam_tunnel::TunnelSession> host;
     std::shared_ptr<steam_tunnel::TunnelSession> client;
     host = std::make_shared<steam_tunnel::TunnelSession>(
@@ -452,7 +451,7 @@ TEST_CASE("Client and Host sessions bridge a local TCP echo through a test trans
     host->start();
     client->start();
 
-    auto [local_socket, minecraft_client] = make_socket_pair(io_context);
+    auto [local_socket, local_client] = make_socket_pair(io_context);
     REQUIRE(client->try_attach_client_socket(std::move(local_socket)));
     io_context.run_for(std::chrono::milliseconds{100});
     REQUIRE(host->state() == steam_tunnel::SessionState::active);
@@ -460,13 +459,13 @@ TEST_CASE("Client and Host sessions bridge a local TCP echo through a test trans
 
     const std::array<std::byte, 5> payload{std::byte{0x11}, std::byte{0x22}, std::byte{0x33},
                                            std::byte{0x44}, std::byte{0x55}};
-    asio::write(minecraft_client, asio::buffer(payload));
+    asio::write(local_client, asio::buffer(payload));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{100});
 
-    REQUIRE(minecraft_client.available() == payload.size());
+    REQUIRE(local_client.available() == payload.size());
     std::array<std::byte, payload.size()> received{};
-    asio::read(minecraft_client, asio::buffer(received));
+    asio::read(local_client, asio::buffer(received));
     REQUIRE(received == payload);
 
     client->stop();
