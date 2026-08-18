@@ -16,7 +16,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::array<std::string_view, 14> allowed_keys{
+constexpr std::array<std::string_view, 16> allowed_keys{
     "steam_app_id",
     "expected_project_id",
     "lobby_type",
@@ -31,6 +31,8 @@ constexpr std::array<std::string_view, 14> allowed_keys{
     "handshake_timeout_seconds",
     "idle_timeout_seconds",
     "send_queue_limit_bytes",
+    "status_page_enabled",
+    "status_page_port",
 };
 
 bool is_allowed_key(const std::string_view key) {
@@ -69,6 +71,16 @@ std::string read_string(const Json& object, const char* key, std::string current
         throw ConfigError(std::string{key} + " must be a string");
     }
     return object.at(key).get<std::string>();
+}
+
+bool read_bool(const Json& object, const char* key, const bool current) {
+    if (!object.contains(key)) {
+        return current;
+    }
+    if (!object.at(key).is_boolean()) {
+        throw ConfigError(std::string{key} + " must be a boolean");
+    }
+    return object.at(key).get<bool>();
 }
 
 void validate_target_host(const std::string& host) {
@@ -111,6 +123,8 @@ Json default_config_json() {
         {"handshake_timeout_seconds", config.handshake_timeout_seconds},
         {"idle_timeout_seconds", config.idle_timeout_seconds},
         {"send_queue_limit_bytes", config.send_queue_limit_bytes},
+        {"status_page_enabled", config.status_page_enabled},
+        {"status_page_port", config.status_page_port},
         {"log_level", config.log_level},
     };
 }
@@ -158,6 +172,9 @@ AppConfig parse_config(const std::string_view text) {
         read_unsigned(object, "idle_timeout_seconds", config.idle_timeout_seconds);
     config.send_queue_limit_bytes =
         read_unsigned(object, "send_queue_limit_bytes", config.send_queue_limit_bytes);
+    config.status_page_enabled =
+        read_bool(object, "status_page_enabled", config.status_page_enabled);
+    config.status_page_port = read_unsigned(object, "status_page_port", config.status_page_port);
     config.log_level = read_string(object, "log_level", std::move(config.log_level));
 
     validate_config(config);
@@ -241,6 +258,9 @@ void validate_config(const AppConfig& config) {
     }
     if (config.send_queue_limit_bytes < TunnelProtocol::max_data_payload_size) {
         throw ConfigError("send_queue_limit_bytes must hold at least one maximum data frame");
+    }
+    if (config.status_page_port == 0U) {
+        throw ConfigError("status_page_port must be between 1 and 65535");
     }
 
     static const std::set<std::string, std::less<>> valid_log_levels{

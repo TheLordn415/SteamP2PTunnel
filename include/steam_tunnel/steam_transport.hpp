@@ -71,6 +71,7 @@ struct ConnectionStatistics {
     float outgoing_bytes_per_second{};
     float incoming_bytes_per_second{};
     int send_rate_bytes_per_second{};
+    std::string relay_pop;
 };
 
 [[nodiscard]] std::string_view

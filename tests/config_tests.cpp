@@ -17,6 +17,22 @@ TEST_CASE("Missing configuration fields use safe defaults") {
     REQUIRE(config.target_port == 25565U);
     REQUIRE(config.max_clients == 8U);
     REQUIRE(config.pop_fallback_attempts == 3U);
+    REQUIRE(config.status_page_enabled);
+    REQUIRE(config.status_page_port == 8080U);
+}
+
+TEST_CASE("Local status page can be disabled or moved to another port") {
+    const steam_tunnel::AppConfig config = steam_tunnel::parse_config(R"({
+        "status_page_enabled": false,
+        "status_page_port": 9080
+    })");
+
+    REQUIRE_FALSE(config.status_page_enabled);
+    REQUIRE(config.status_page_port == 9080U);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"status_page_enabled":"yes"})"),
+                      steam_tunnel::ConfigError);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"status_page_port":0})"),
+                      steam_tunnel::ConfigError);
 }
 
 TEST_CASE("POP fallback attempt count is configurable") {
@@ -76,7 +92,7 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     std::ostringstream before;
     before << before_input.rdbuf();
     const nlohmann::json document = nlohmann::json::parse(before.str());
-    REQUIRE(document.size() == 15U);
+    REQUIRE(document.size() == 17U);
     REQUIRE(document.contains("steam_app_id"));
     REQUIRE(document.contains("expected_project_id"));
     REQUIRE(document.contains("lobby_type"));
@@ -91,6 +107,8 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     REQUIRE(document.contains("handshake_timeout_seconds"));
     REQUIRE(document.contains("idle_timeout_seconds"));
     REQUIRE(document.contains("send_queue_limit_bytes"));
+    REQUIRE(document.contains("status_page_enabled"));
+    REQUIRE(document.contains("status_page_port"));
     REQUIRE(document.contains("log_level"));
     steam_tunnel::create_default_config_if_missing(path);
     std::ifstream after_input{path, std::ios::binary};

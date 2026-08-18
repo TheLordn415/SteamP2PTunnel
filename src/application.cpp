@@ -5,6 +5,8 @@
 #include "steam_tunnel/logging.hpp"
 #include "steam_tunnel/runtime_paths.hpp"
 #include "steam_tunnel/session_nonce.hpp"
+#include "steam_tunnel/status_http_server.hpp"
+#include "steam_tunnel/status_snapshot.hpp"
 #include "steam_tunnel/steam_runtime.hpp"
 #include "steam_tunnel/steam_transport.hpp"
 #include "steam_tunnel/tcp_server.hpp"
@@ -48,6 +50,7 @@ constexpr std::array reconnect_delays{
 };
 constexpr auto pop_discovery_timeout = std::chrono::seconds{10};
 constexpr auto pop_retry_delay = std::chrono::seconds{1};
+constexpr auto status_snapshot_interval = std::chrono::seconds{1};
 
 std::string diagnostic_text(std::string value) {
     constexpr std::size_t max_length = 2048U;
@@ -182,6 +185,8 @@ class Application::Impl final {
             steam_transport_ = std::make_unique<SteamTransport>();
             signal_guard_ = std::make_unique<ConsoleSignalGuard>(stop_requested_);
             configure_callbacks();
+            publish_status_snapshot();
+            start_status_page();
             start_io_threads();
 
             if (options.command == Command::host) {
@@ -207,6 +212,11 @@ class Application::Impl final {
         HSteamNetConnection connection{k_HSteamNetConnection_Invalid};
         int reason{};
         std::string message;
+    };
+
+    struct CachedNickname {
+        std::string value;
+        std::chrono::steady_clock::time_point refresh_after{};
     };
 
     void configure_callbacks() {
@@ -243,6 +253,163 @@ class Application::Impl final {
                     stop_requested_ = true;
                 }
             });
+        }
+    }
+
+    void start_status_page() {
+        if (!config_.status_page_enabled) {
+            spdlog::info("Local status page is disabled");
+            return;
+        }
+        status_http_server_ = std::make_shared<StatusHttpServer>(
+            io_context_, [this] { return status_snapshot_.load(std::memory_order_acquire); });
+        const std::uint16_t selected_port = status_http_server_->start(config_.status_page_port);
+        std::cout << "Status page: http://127.0.0.1:" << selected_port << "/\n";
+        spdlog::info("Local status page: http://127.0.0.1:{}/", selected_port);
+    }
+
+    std::string cached_nickname(const std::uint64_t steam_id) {
+        const auto now = std::chrono::steady_clock::now();
+        CachedNickname& entry = nickname_cache_[steam_id];
+        if (entry.value.empty() || now >= entry.refresh_after) {
+            entry.value = steam_runtime_->persona_name(steam_id);
+            entry.refresh_after = now + (entry.value == "unknown" ? std::chrono::seconds{10}
+                                                                  : std::chrono::minutes{5});
+        }
+        return entry.value;
+    }
+
+    static PlayerConnectionState browser_state(const SessionState state) noexcept {
+        switch (state) {
+        case SessionState::waiting:
+            return PlayerConnectionState::connected;
+        case SessionState::handshaking:
+            return PlayerConnectionState::connecting;
+        case SessionState::active:
+            return PlayerConnectionState::active;
+        case SessionState::stopped:
+            return PlayerConnectionState::disconnected;
+        }
+        return PlayerConnectionState::disconnected;
+    }
+
+    std::string current_session_status(const std::uint64_t lobby_id) const {
+        if (join_in_progress_) {
+            return "joining";
+        }
+        if (lobby_id == 0U) {
+            return options_.command == Command::host ? "creating_lobby" : "waiting_for_lobby";
+        }
+        if (std::ranges::any_of(sessions_, [](const auto& item) {
+                return item.second->state() == SessionState::active;
+            })) {
+            return "active";
+        }
+        if (!sessions_.empty()) {
+            return "connected";
+        }
+        if (options_.command == Command::client && client_host_id_ != 0U) {
+            return "connecting";
+        }
+        return "waiting";
+    }
+
+    void publish_status_snapshot() {
+        if (!config_.status_page_enabled || !steam_runtime_ || !lobby_manager_ ||
+            !steam_transport_) {
+            return;
+        }
+
+        const std::uint64_t local_steam_id = steam_runtime_->current_user_id();
+        const std::uint64_t lobby_id = lobby_manager_->lobby_id();
+        const std::uint64_t owner_id = lobby_manager_->owner_id();
+        std::vector<std::uint64_t> members = lobby_manager_->members();
+        if (std::find(members.begin(), members.end(), local_steam_id) == members.end()) {
+            members.push_back(local_steam_id);
+        }
+
+        StatusSnapshot snapshot{
+            .application_version = std::string{application_version},
+            .mode = options_.command == Command::host ? "host" : "client",
+            .tunnel_type = "tcp",
+            .lobby_id = lobby_id,
+            .session_status = current_session_status(lobby_id),
+            .local_steam_id = local_steam_id,
+            .local_nickname = cached_nickname(local_steam_id),
+        };
+        snapshot.players.reserve(members.size());
+
+        for (const std::uint64_t steam_id : members) {
+            PlayerStatus player{
+                .steam_id = steam_id,
+                .nickname = cached_nickname(steam_id),
+                .lobby_member = lobby_id != 0U,
+                .host = owner_id != 0U && steam_id == owner_id,
+                .connection_state = steam_id == local_steam_id && lobby_id != 0U
+                                        ? PlayerConnectionState::connected
+                                        : PlayerConnectionState::lobby_only,
+            };
+
+            HSteamNetConnection connection = k_HSteamNetConnection_Invalid;
+            const auto session =
+                std::find_if(sessions_.begin(), sessions_.end(), [steam_id](const auto& item) {
+                    return item.second->remote_steam_id() == steam_id;
+                });
+            if (session != sessions_.end()) {
+                connection = session->first;
+                player.connection_state = browser_state(session->second->state());
+                const TunnelSessionStatistics traffic = session->second->statistics();
+                player.bytes_sent = traffic.tcp_to_steam_bytes;
+                player.bytes_received = traffic.steam_to_tcp_bytes;
+            } else if (options_.command == Command::client && steam_id == client_host_id_) {
+                connection = client_connection_;
+                if (connection != k_HSteamNetConnection_Invalid) {
+                    player.connection_state = PlayerConnectionState::connecting;
+                }
+            }
+
+            if (connection != k_HSteamNetConnection_Invalid) {
+                const std::optional<ConnectionStatistics> statistics =
+                    steam_transport_->connection_statistics(connection);
+                if (statistics) {
+                    player.ping_ms = statistics->ping_ms;
+                    player.local_connection_quality = statistics->local_connection_quality;
+                    player.remote_connection_quality = statistics->remote_connection_quality;
+                    player.pending_reliable_bytes = statistics->pending_reliable_bytes;
+                    player.pending_unreliable_bytes = statistics->pending_unreliable_bytes;
+                    player.outgoing_bytes_per_second = statistics->outgoing_bytes_per_second;
+                    player.incoming_bytes_per_second = statistics->incoming_bytes_per_second;
+                    if (!statistics->relay_pop.empty()) {
+                        player.relay_pop = statistics->relay_pop;
+                    }
+                    if (session == sessions_.end() &&
+                        statistics->state == k_ESteamNetworkingConnectionState_Connected) {
+                        player.connection_state = PlayerConnectionState::connected;
+                    }
+                }
+            }
+            snapshot.players.push_back(std::move(player));
+        }
+
+        std::ranges::sort(snapshot.players,
+                          [](const PlayerStatus& left, const PlayerStatus& right) {
+                              if (left.host != right.host) {
+                                  return left.host;
+                              }
+                              if (left.nickname != right.nickname) {
+                                  return left.nickname < right.nickname;
+                              }
+                              return left.steam_id < right.steam_id;
+                          });
+        status_snapshot_.store(std::make_shared<const StatusSnapshot>(std::move(snapshot)),
+                               std::memory_order_release);
+        next_status_snapshot_ = std::chrono::steady_clock::now() + status_snapshot_interval;
+    }
+
+    void poll_status_snapshot() {
+        if (config_.status_page_enabled &&
+            std::chrono::steady_clock::now() >= next_status_snapshot_) {
+            publish_status_snapshot();
         }
     }
 
@@ -797,6 +964,7 @@ class Application::Impl final {
             drain_messages();
             poll_client_reconnect();
             poll_pop_fallback();
+            poll_status_snapshot();
             poll_console_input();
             std::this_thread::sleep_for(main_loop_interval);
         }
@@ -824,6 +992,9 @@ class Application::Impl final {
         shutdown_started_ = true;
         stop_requested_ = true;
 
+        if (status_http_server_) {
+            status_http_server_->stop();
+        }
         if (tcp_server_) {
             tcp_server_->stop();
         }
@@ -846,6 +1017,8 @@ class Application::Impl final {
         io_threads_.clear();
 
         sessions_.clear();
+        status_http_server_.reset();
+        status_snapshot_.store({}, std::memory_order_release);
         tcp_server_.reset();
         steam_transport_.reset();
         lobby_manager_.reset();
@@ -879,7 +1052,11 @@ class Application::Impl final {
     std::unique_ptr<SteamTransport> steam_transport_;
     std::unique_ptr<ConsoleSignalGuard> signal_guard_;
     std::shared_ptr<TcpServer> tcp_server_;
+    std::shared_ptr<StatusHttpServer> status_http_server_;
     std::unordered_map<HSteamNetConnection, std::shared_ptr<TunnelSession>> sessions_;
+    std::unordered_map<std::uint64_t, CachedNickname> nickname_cache_;
+    std::atomic<std::shared_ptr<const StatusSnapshot>> status_snapshot_;
+    std::chrono::steady_clock::time_point next_status_snapshot_{};
 
     SessionNonce session_nonce_{};
     HSteamNetConnection client_connection_{k_HSteamNetConnection_Invalid};

@@ -13,5 +13,7 @@
   "handshake_timeout_seconds": 10,
   "idle_timeout_seconds": 60,
   "send_queue_limit_bytes": 4194304,
+  "status_page_enabled": true,
+  "status_page_port": 8080,
   "log_level": "info"
 }

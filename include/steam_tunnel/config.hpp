@@ -24,6 +24,8 @@ struct AppConfig {
     std::uint32_t handshake_timeout_seconds{10};
     std::uint32_t idle_timeout_seconds{60};
     std::uint64_t send_queue_limit_bytes{4ULL * 1024ULL * 1024ULL};
+    bool status_page_enabled{true};
+    std::uint16_t status_page_port{8080};
     std::string log_level{"info"};
 };
 

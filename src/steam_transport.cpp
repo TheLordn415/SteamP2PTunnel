@@ -295,6 +295,10 @@ SteamTransport::connection_statistics(const HSteamNetConnection connection) cons
     if (sockets_->GetConnectionRealTimeStatus(connection, &status, 0, nullptr) != k_EResultOK) {
         return std::nullopt;
     }
+    SteamNetConnectionInfo_t info{};
+    const std::string relay_pop = sockets_->GetConnectionInfo(connection, &info)
+                                      ? render_pop(info.m_idPOPRelay)
+                                      : std::string{};
 
     const auto nonnegative_size = [](const int value) {
         return value > 0 ? static_cast<std::size_t>(value) : 0U;
@@ -313,6 +317,7 @@ SteamTransport::connection_statistics(const HSteamNetConnection connection) cons
         .outgoing_bytes_per_second = std::max(status.m_flOutBytesPerSec, 0.0F),
         .incoming_bytes_per_second = std::max(status.m_flInBytesPerSec, 0.0F),
         .send_rate_bytes_per_second = std::max(status.m_nSendRateBytesPerSecond, 0),
+        .relay_pop = relay_pop,
     };
 }
 
