@@ -73,3 +73,25 @@ TEST_CASE("Non-hexadecimal nonce is rejected") {
 
     REQUIRE_FALSE(result.valid);
 }
+
+TEST_CASE("Lobby kick control message round-trips a SteamID") {
+    constexpr std::uint64_t steam_id = 76561198000000000ULL;
+
+    const std::string message = steam_tunnel::make_lobby_kick_message(steam_id);
+
+    REQUIRE(steam_tunnel::parse_lobby_kick_message(message) == steam_id);
+}
+
+TEST_CASE("Lobby kick parser rejects malformed and unrelated messages") {
+    REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message("hello"));
+    REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message("steam-network-lobby:kick:v1:"));
+    REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message("steam-network-lobby:kick:v1:0"));
+    REQUIRE_FALSE(
+        steam_tunnel::parse_lobby_kick_message("steam-network-lobby:kick:v1:123extra"));
+    REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message(
+        "steam-network-lobby:kick:v2:76561198000000000"));
+}
+
+TEST_CASE("Lobby kick encoder rejects a zero SteamID") {
+    REQUIRE_THROWS_AS(steam_tunnel::make_lobby_kick_message(0U), std::invalid_argument);
+}

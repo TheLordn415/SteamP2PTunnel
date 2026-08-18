@@ -20,6 +20,8 @@ constexpr std::string_view host_steam_id_key = "host_steam_id";
 constexpr std::string_view session_status_key = "session_status";
 constexpr std::string_view session_nonce_key = "session_nonce";
 constexpr std::string_view max_clients_key = "max_clients";
+constexpr std::string_view kick_message_prefix = "steam-network-lobby:kick:v1:";
+constexpr std::size_t maximum_control_message_size = 128U;
 
 std::string get_lobby_data(const CSteamID lobby, const std::string_view key) {
     const char* value = SteamMatchmaking()->GetLobbyData(lobby, key.data());
@@ -36,6 +38,30 @@ template <typename Integer> Integer parse_integer(const std::string& text, const
 }
 
 } // namespace
+
+std::string make_lobby_kick_message(const std::uint64_t steam_id) {
+    if (steam_id == 0U) {
+        throw std::invalid_argument("Kick target SteamID must be nonzero");
+    }
+    return std::string{kick_message_prefix} + std::to_string(steam_id);
+}
+
+std::optional<std::uint64_t> parse_lobby_kick_message(const std::string_view message) {
+    if (!message.starts_with(kick_message_prefix)) {
+        return std::nullopt;
+    }
+    const std::string_view id_text = message.substr(kick_message_prefix.size());
+    if (id_text.empty()) {
+        return std::nullopt;
+    }
+    std::uint64_t steam_id{};
+    const auto [end, error] =
+        std::from_chars(id_text.data(), id_text.data() + id_text.size(), steam_id);
+    if (error != std::errc{} || end != id_text.data() + id_text.size() || steam_id == 0U) {
+        return std::nullopt;
+    }
+    return steam_id;
+}
 
 MetadataValidationResult validate_lobby_metadata(const LobbyMetadata& actual,
                                                  const LobbyMetadata& expected) {
@@ -71,13 +97,15 @@ MetadataValidationResult validate_lobby_metadata(const LobbyMetadata& actual,
 }
 
 LobbyManager::LobbyManager() {
-    if (SteamMatchmaking() == nullptr || SteamFriends() == nullptr) {
+    if (SteamMatchmaking() == nullptr || SteamFriends() == nullptr || SteamUser() == nullptr) {
         throw LobbyError("Steam matchmaking interfaces are unavailable");
     }
     chat_update_callback_.Register(this, &LobbyManager::on_lobby_chat_updated);
+    chat_message_callback_.Register(this, &LobbyManager::on_lobby_chat_message);
 }
 
 LobbyManager::~LobbyManager() {
+    chat_message_callback_.Unregister();
     chat_update_callback_.Unregister();
     create_result_.Cancel();
     join_result_.Cancel();
@@ -187,6 +215,18 @@ void LobbyManager::set_membership_handler(MembershipHandler handler) {
     membership_handler_ = std::move(handler);
 }
 
+bool LobbyManager::request_member_leave(const std::uint64_t steam_id) const {
+    if (lobby_id_ == 0U || steam_id == 0U || steam_id == owner_id() || !is_member(steam_id) ||
+        SteamUser()->GetSteamID().ConvertToUint64() != owner_id()) {
+        return false;
+    }
+    const std::string message = make_lobby_kick_message(steam_id);
+    return SteamMatchmaking()->SendLobbyChatMsg(CSteamID{lobby_id_}, message.data(),
+                                                static_cast<int>(message.size()));
+}
+
+void LobbyManager::set_kick_handler(KickHandler handler) { kick_handler_ = std::move(handler); }
+
 void LobbyManager::on_lobby_created(LobbyCreated_t* event, const bool io_failure) {
     if (event == nullptr || io_failure || event->m_eResult != k_EResultOK ||
         event->m_ulSteamIDLobby == 0U) {
@@ -243,6 +283,32 @@ void LobbyManager::on_lobby_chat_updated(LobbyChatUpdate_t* event) {
                         k_EChatMemberStateChangeKicked | k_EChatMemberStateChangeBanned)) != 0U;
     if (joined || left) {
         membership_handler_(event->m_ulSteamIDUserChanged, joined && !left);
+    }
+}
+
+void LobbyManager::on_lobby_chat_message(LobbyChatMsg_t* event) {
+    if (event == nullptr || event->m_ulSteamIDLobby != lobby_id_ || !kick_handler_ ||
+        event->m_eChatEntryType != k_EChatEntryTypeChatMsg ||
+        event->m_ulSteamIDUser != owner_id()) {
+        return;
+    }
+
+    std::array<char, maximum_control_message_size> buffer{};
+    CSteamID sender;
+    EChatEntryType entry_type = k_EChatEntryTypeInvalid;
+    const int bytes_read = SteamMatchmaking()->GetLobbyChatEntry(
+        CSteamID{lobby_id_}, static_cast<int>(event->m_iChatID), &sender, buffer.data(),
+        static_cast<int>(buffer.size()), &entry_type);
+    if (bytes_read <= 0 || bytes_read > static_cast<int>(buffer.size()) ||
+        entry_type != k_EChatEntryTypeChatMsg || sender.ConvertToUint64() != owner_id()) {
+        return;
+    }
+
+    const std::optional<std::uint64_t> target =
+        parse_lobby_kick_message(std::string_view{buffer.data(), static_cast<std::size_t>(bytes_read)});
+    const std::uint64_t local_id = SteamUser()->GetSteamID().ConvertToUint64();
+    if (target && *target == local_id && local_id != owner_id()) {
+        kick_handler_(*target);
     }
 }
 

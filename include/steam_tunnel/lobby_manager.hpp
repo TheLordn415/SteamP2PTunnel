@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace steam_tunnel {
@@ -38,6 +39,12 @@ struct MetadataValidationResult {
 [[nodiscard]] MetadataValidationResult validate_lobby_metadata(const LobbyMetadata& actual,
                                                                const LobbyMetadata& expected);
 
+/** @brief Encodes an owner-authorized request for one member to leave the Lobby. */
+[[nodiscard]] std::string make_lobby_kick_message(std::uint64_t steam_id);
+
+/** @brief Parses a strict versioned Lobby kick control message. */
+[[nodiscard]] std::optional<std::uint64_t> parse_lobby_kick_message(std::string_view message);
+
 /** @brief Reports invalid Lobby operations or Steam matchmaking failures. */
 class LobbyError final : public std::runtime_error {
   public:
@@ -49,6 +56,7 @@ class LobbyManager final {
   public:
     using CompletionHandler = std::function<void(std::uint64_t, std::string)>;
     using MembershipHandler = std::function<void(std::uint64_t, bool)>;
+    using KickHandler = std::function<void(std::uint64_t)>;
 
     LobbyManager();
     ~LobbyManager();
@@ -91,19 +99,28 @@ class LobbyManager final {
     /** @brief Installs a handler for Lobby member enter and leave notifications. */
     void set_membership_handler(MembershipHandler handler);
 
+    /** @brief Sends an owner-authorized leave request to one current Lobby member. */
+    [[nodiscard]] bool request_member_leave(std::uint64_t steam_id) const;
+
+    /** @brief Installs a handler invoked when the owner requests this client to leave. */
+    void set_kick_handler(KickHandler handler);
+
   private:
     void on_lobby_created(LobbyCreated_t* event, bool io_failure);
     void on_lobby_entered(LobbyEnter_t* event, bool io_failure);
     void on_lobby_chat_updated(LobbyChatUpdate_t* event);
+    void on_lobby_chat_message(LobbyChatMsg_t* event);
     [[nodiscard]] bool write_metadata(const LobbyMetadata& metadata) const;
 
     std::uint64_t lobby_id_{};
     std::optional<LobbyMetadata> pending_metadata_;
     CompletionHandler completion_handler_;
     MembershipHandler membership_handler_;
+    KickHandler kick_handler_;
     CCallResult<LobbyManager, LobbyCreated_t> create_result_;
     CCallResult<LobbyManager, LobbyEnter_t> join_result_;
     CCallbackManual<LobbyManager, LobbyChatUpdate_t> chat_update_callback_;
+    CCallbackManual<LobbyManager, LobbyChatMsg_t> chat_message_callback_;
 };
 
 } // namespace steam_tunnel
