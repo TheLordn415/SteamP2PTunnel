@@ -41,13 +41,15 @@ class ClientListeners final {
     using TcpHandler = TcpServer::AcceptHandler;
     using UdpHandler = UdpForwarder::DatagramHandler;
     using ErrorHandler = UdpForwarder::ErrorHandler;
+    using DropHandler = UdpForwarder::DropHandler;
 
     explicit ClientListeners(asio::io_context& io_context);
 
     /** @brief Binds all enabled protocols to one selected numeric port. */
     [[nodiscard]] std::uint16_t start(const ClientListenerOptions& options,
                                       TcpHandler tcp_handler, UdpHandler udp_handler,
-                                      ErrorHandler udp_error_handler = {});
+                                      ErrorHandler udp_error_handler = {},
+                                      DropHandler udp_drop_handler = {});
 
     void stop() noexcept;
     [[nodiscard]] SendOutcome try_send_udp(std::span<const std::byte> datagram);

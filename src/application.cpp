@@ -360,6 +360,8 @@ class Application::Impl final {
                 .connection_state = steam_id == local_steam_id && lobby_id != 0U
                                         ? PlayerConnectionState::connected
                                         : PlayerConnectionState::lobby_only,
+                .tcp_state = supports_tcp(config_.connection_type) ? "idle" : "disabled",
+                .udp_state = supports_udp(config_.connection_type) ? "idle" : "disabled",
             };
 
             HSteamNetConnection connection = k_HSteamNetConnection_Invalid;
@@ -371,8 +373,17 @@ class Application::Impl final {
                 connection = session->first;
                 player.connection_state = browser_state(session->second->state());
                 const TunnelSessionStatistics traffic = session->second->statistics();
-                player.bytes_sent = traffic.tcp_to_steam_bytes;
-                player.bytes_received = traffic.steam_to_tcp_bytes;
+                player.tcp_state = channel_state_name(session->second->tcp_state());
+                player.udp_state = channel_state_name(session->second->udp_state());
+                player.tcp_bytes_sent = traffic.tcp_to_steam_bytes;
+                player.tcp_bytes_received = traffic.steam_to_tcp_bytes;
+                player.udp_bytes_sent = traffic.udp_to_steam_bytes;
+                player.udp_bytes_received = traffic.steam_to_udp_bytes;
+                player.udp_datagrams_sent = traffic.udp_to_steam_datagrams;
+                player.udp_datagrams_received = traffic.steam_to_udp_datagrams;
+                player.udp_dropped_datagrams = traffic.udp_dropped_datagrams;
+                player.bytes_sent = player.tcp_bytes_sent + player.udp_bytes_sent;
+                player.bytes_received = player.tcp_bytes_received + player.udp_bytes_received;
             } else if (options_.command == Command::client && steam_id == client_host_id_) {
                 connection = client_connection_;
                 if (connection != k_HSteamNetConnection_Invalid) {
@@ -458,7 +469,8 @@ class Application::Impl final {
                   << "Steam AppID: " << config_.steam_app_id << " (Spacewar)\n"
                   << "Steam user: " << steam_runtime_->user_label(steam_runtime_->current_user_id())
                   << '\n'
-                  << "Target TCP server: " << config_.target_host << ':' << config_.target_port
+                  << "Target endpoint (" << connection_type_name(config_.connection_type)
+                  << "): " << config_.target_host << ':' << config_.target_port
                   << '\n';
 
         lobby_manager_->create_lobby(metadata, [this](const std::uint64_t lobby_id,
@@ -727,7 +739,12 @@ class Application::Impl final {
                     active->receive_local_udp_datagram(datagram);
                 }
             },
-            [](const std::string& reason) { spdlog::error("{}", reason); });
+            [](const std::string& reason) { spdlog::error("{}", reason); },
+            [weak_session] {
+                if (const std::shared_ptr<TunnelSession> active = weak_session.lock()) {
+                    active->record_local_udp_drop();
+                }
+            });
 
         client_reconnect_attempt_ = 0U;
         pop_fallback_active_ = false;
@@ -757,9 +774,11 @@ class Application::Impl final {
         const auto iterator = sessions_.find(connection);
         if (iterator != sessions_.end()) {
             const TunnelSessionStatistics stats = iterator->second->statistics();
-            spdlog::info("Session {} closed: {}; TCP->Steam {}, Steam->TCP {} bytes",
+            spdlog::info("Session {} closed: {}; TCP {}/{}, UDP {}/{} bytes, UDP drops {}",
                          steam_runtime_->user_label(iterator->second->remote_steam_id()), reason,
-                         stats.tcp_to_steam_bytes, stats.steam_to_tcp_bytes);
+                         stats.tcp_to_steam_bytes, stats.steam_to_tcp_bytes,
+                         stats.udp_to_steam_bytes, stats.steam_to_udp_bytes,
+                         stats.udp_dropped_datagrams);
             iterator->second->transport_disconnected(reason);
             sessions_.erase(iterator);
         }

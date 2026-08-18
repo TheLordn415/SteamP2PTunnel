@@ -34,15 +34,15 @@ CliOptions parse_cli(std::vector<std::string> arguments) {
     std::uint64_t lobby_id{};
     std::uint16_t local_port{};
 
-    CLI::App app{"TCP tunnel over SteamNetworkingSockets", "steam-tunnel"};
+    CLI::App app{"TCP and UDP tunnel over SteamNetworkingSockets", "steam-tunnel"};
     app.require_subcommand(1, 1);
     CLI::Option* config_option = app.add_option("--config", config_path, "Path to config.json");
 
     CLI::App* host = app.add_subcommand("host", "Create a Steam Lobby and host a tunnel");
     CLI::Option* target_host_option =
-        host->add_option("--target-host", target_host, "Target TCP server host");
+        host->add_option("--target-host", target_host, "Target endpoint host");
     CLI::Option* target_port_option =
-        host->add_option("--target-port", target_port, "Target TCP server port")
+        host->add_option("--target-port", target_port, "Target endpoint port")
             ->check(CLI::Range(1, 65535));
     host->fallthrough();
 

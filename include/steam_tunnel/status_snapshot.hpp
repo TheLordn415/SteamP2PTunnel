@@ -38,13 +38,22 @@ struct PlayerStatus {
     std::optional<float> outgoing_bytes_per_second;
     std::optional<float> incoming_bytes_per_second;
     std::optional<std::string> relay_pop;
+    std::string tcp_state{"disabled"};
+    std::string udp_state{"disabled"};
+    std::uint64_t tcp_bytes_sent{};
+    std::uint64_t tcp_bytes_received{};
+    std::uint64_t udp_bytes_sent{};
+    std::uint64_t udp_bytes_received{};
+    std::uint64_t udp_datagrams_sent{};
+    std::uint64_t udp_datagrams_received{};
+    std::uint64_t udp_dropped_datagrams{};
     std::uint64_t bytes_sent{};
     std::uint64_t bytes_received{};
 };
 
 /** @brief Immutable application status published to local HTTP readers. */
 struct StatusSnapshot {
-    std::uint32_t schema_version{1};
+    std::uint32_t schema_version{2};
     std::string application_version;
     std::string mode;
     std::string tunnel_type{"tcp"};

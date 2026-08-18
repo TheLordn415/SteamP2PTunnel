@@ -42,6 +42,7 @@ class UdpForwarder final : public std::enable_shared_from_this<UdpForwarder> {
     using DatagramHandler = std::function<void(std::span<const std::byte>)>;
     using ReadyHandler = std::function<void(std::error_code)>;
     using ErrorHandler = std::function<void(const std::string&)>;
+    using DropHandler = std::function<void()>;
 
     explicit UdpForwarder(asio::io_context& io_context);
     ~UdpForwarder();
@@ -55,12 +56,13 @@ class UdpForwarder final : public std::enable_shared_from_this<UdpForwarder> {
     [[nodiscard]] std::uint16_t start_client(const std::string& bind_host, std::uint16_t port,
                                              std::chrono::seconds endpoint_idle_timeout,
                                              DatagramHandler handler,
-                                             ErrorHandler error_handler = {});
+                                             ErrorHandler error_handler = {},
+                                             DropHandler drop_handler = {});
 
     /** @brief Resolves and connects a Host socket before invoking the completion handler. */
     void start_host(std::string target_host, std::uint16_t target_port,
                     DatagramHandler handler, ReadyHandler ready_handler,
-                    ErrorHandler error_handler = {});
+                    ErrorHandler error_handler = {}, DropHandler drop_handler = {});
 
     /** @brief Attempts one socket send without maintaining an application-level queue. */
     [[nodiscard]] SendOutcome try_send(std::span<const std::byte> datagram);
@@ -79,6 +81,7 @@ class UdpForwarder final : public std::enable_shared_from_this<UdpForwarder> {
     void begin_host_resolve(bool initial_attempt);
     void perform_send(std::shared_ptr<std::vector<std::byte>> datagram);
     void handle_socket_failure(const std::string& context, const std::error_code& error);
+    void record_async_drop();
     void release_send_slot() noexcept;
 
     asio::strand<asio::io_context::executor_type> strand_;
@@ -88,6 +91,7 @@ class UdpForwarder final : public std::enable_shared_from_this<UdpForwarder> {
     DatagramHandler datagram_handler_;
     ReadyHandler ready_handler_;
     ErrorHandler error_handler_;
+    DropHandler drop_handler_;
     std::string target_host_;
     std::uint16_t target_port_{};
     std::chrono::seconds endpoint_idle_timeout_{};

@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     SteamP2PTunnel
-    VERSION 0.3.0
-    DESCRIPTION "TCP tunnel over SteamNetworkingSockets"
+    VERSION 0.4.0
+    DESCRIPTION "TCP and UDP tunnel over SteamNetworkingSockets"
     LANGUAGES CXX
 )
 
@@ -213,7 +213,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     add_test(NAME application_version COMMAND steam-tunnel version)
     set_tests_properties(application_version PROPERTIES
         LABELS "smoke"
-        PASS_REGULAR_EXPRESSION "Steam P2P Tunnel 0.3.0"
+        PASS_REGULAR_EXPRESSION "Steam P2P Tunnel 0.4.0"
     )
     add_test(NAME application_help COMMAND steam-tunnel --help)
     set_tests_properties(application_help PROPERTIES

@@ -90,8 +90,10 @@ TEST_CASE("Client UDP endpoint rejects another sender until the idle timeout") {
     const std::uint16_t port = available_udp_port(io_context);
     auto forwarder = std::make_shared<steam_tunnel::UdpForwarder>(io_context);
     std::size_t accepted{};
+    std::size_t reported_drops{};
     REQUIRE(forwarder->start_client("127.0.0.1", port, std::chrono::seconds{1},
-                                    [&](std::span<const std::byte>) { ++accepted; }) == port);
+                                    [&](std::span<const std::byte>) { ++accepted; }, {},
+                                    [&] { ++reported_drops; }) == port);
     asio::ip::udp::socket first{
         io_context, asio::ip::udp::endpoint{asio::ip::address_v4::loopback(), 0}};
     asio::ip::udp::socket second{
@@ -103,6 +105,7 @@ TEST_CASE("Client UDP endpoint rejects another sender until the idle timeout") {
     io_context.run_for(std::chrono::milliseconds{40});
     REQUIRE(accepted == 1U);
     REQUIRE(forwarder->statistics().dropped_datagrams == 1U);
+    REQUIRE(reported_drops == 1U);
 
     std::this_thread::sleep_for(std::chrono::milliseconds{1050});
     second.send_to(asio::buffer(payload), loopback_endpoint(port));

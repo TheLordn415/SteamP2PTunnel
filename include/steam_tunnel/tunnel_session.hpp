@@ -39,11 +39,22 @@ enum class SessionState {
     stopped,
 };
 
+/** @brief Observable state of one protocol-specific tunnel channel. */
+enum class ChannelState {
+    disabled,
+    idle,
+    opening,
+    active,
+    error,
+};
+
+[[nodiscard]] std::string_view channel_state_name(ChannelState state) noexcept;
+
 /** @brief Immutable limits and peer identity used by one tunnel session. */
 struct TunnelSessionOptions {
     SessionRole role{};
     std::uint64_t remote_steam_id{};
-    SemanticVersion application_version{0, 3, 0};
+    SemanticVersion application_version{0, 4, 0};
     ConnectionType connection_type{ConnectionType::tcp};
     std::array<std::uint8_t, 16> session_nonce{};
     std::string target_host{"127.0.0.1"};
@@ -64,7 +75,7 @@ struct TunnelSessionStatistics {
     std::uint64_t udp_dropped_datagrams{};
 };
 
-/** @brief Bridges one Steam P2P connection and one active local TCP stream. */
+/** @brief Bridges one Steam P2P peer with its enabled TCP and UDP channels. */
 class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   public:
     using SendHandler =
@@ -96,6 +107,9 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     /** @brief Queues one complete local or target UDP datagram for Steam delivery. */
     void receive_local_udp_datagram(std::span<const std::byte> datagram);
 
+    /** @brief Accounts for a datagram dropped by an owned local UDP socket. */
+    void record_local_udp_drop() noexcept;
+
     /** @brief Queues one complete Steam wire message for validation and processing. */
     void receive_wire_message(std::span<const std::byte> wire_message);
 
@@ -107,6 +121,9 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
 
     /** @brief Returns the latest lock-free session state snapshot. */
     [[nodiscard]] SessionState state() const noexcept;
+
+    [[nodiscard]] ChannelState tcp_state() const noexcept;
+    [[nodiscard]] ChannelState udp_state() const noexcept;
 
     /** @brief Returns the remote SteamID represented by this session. */
     [[nodiscard]] std::uint64_t remote_steam_id() const noexcept;
@@ -180,8 +197,10 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     bool write_in_progress_{};
     bool aggregation_timer_active_{};
     std::atomic_bool peer_ready_{};
-    bool tcp_active_{};
+    std::atomic_bool tcp_active_{};
     std::atomic_bool udp_active_{};
+    std::atomic_bool udp_preparing_{};
+    std::atomic_bool udp_error_{};
     std::atomic_bool started_{};
     std::atomic_bool tcp_slot_claimed_{};
     std::atomic<SessionState> state_{SessionState::waiting};

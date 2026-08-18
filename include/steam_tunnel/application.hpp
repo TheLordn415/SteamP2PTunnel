@@ -6,7 +6,7 @@
 
 namespace steam_tunnel {
 
-/** @brief Coordinates configuration, Steam, Lobby, P2P, TCP, and shutdown lifetimes. */
+/** @brief Coordinates configuration, Steam, Lobby, P2P, local I/O, and shutdown lifetimes. */
 class Application final {
   public:
     Application();

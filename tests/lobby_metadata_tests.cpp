@@ -8,7 +8,7 @@ steam_tunnel::LobbyMetadata valid_metadata() {
     return {
         .project_id = "steam-network-lobby",
         .protocol_version = "1",
-        .application_version = "0.3.0",
+        .application_version = "0.4.0",
         .tunnel_type = "tcp",
         .host_steam_id = 76561198000000000ULL,
         .session_status = "waiting",

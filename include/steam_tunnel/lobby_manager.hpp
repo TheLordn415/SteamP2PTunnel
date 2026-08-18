@@ -16,7 +16,7 @@ namespace steam_tunnel {
 struct LobbyMetadata {
     std::string project_id{"steam-network-lobby"};
     std::string protocol_version{"1"};
-    std::string application_version{"0.3.0"};
+    std::string application_version{"0.4.0"};
     std::string tunnel_type{"tcp"};
     std::uint64_t host_steam_id{};
     std::string session_status{"waiting"};

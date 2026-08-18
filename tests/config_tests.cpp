@@ -33,6 +33,9 @@ TEST_CASE("Connection type accepts only the documented uppercase values") {
                       steam_tunnel::ConfigError);
     REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"connection_type":"QUIC"})"),
                       steam_tunnel::ConfigError);
+    steam_tunnel::AppConfig invalid;
+    invalid.connection_type = static_cast<steam_tunnel::ConnectionType>(255U);
+    REQUIRE_THROWS_AS(steam_tunnel::validate_config(invalid), steam_tunnel::ConfigError);
 }
 
 TEST_CASE("Local status page can be disabled or moved to another port") {

@@ -25,6 +25,14 @@ const stateLabels = {
     kicked: "Исключён",
 };
 
+const channelStateLabels = {
+    disabled: "выкл",
+    idle: "ожидание",
+    opening: "открытие",
+    active: "активен",
+    error: "ошибка",
+};
+
 const pendingKicks = new Set();
 
 const appendCell = (row, value, className = "") => {
@@ -53,12 +61,34 @@ const renderPlayer = (player, canManage) => {
     badge.className = `badge ${player.connection_state}`;
     setText(badge, stateLabels[player.connection_state] || player.connection_state);
     stateCell.append(badge);
+    const channels = document.createElement("div");
+    channels.className = "steamid";
+    setText(
+        channels,
+        `TCP: ${channelStateLabels[player.tcp_state] || player.tcp_state}; ` +
+        `UDP: ${channelStateLabels[player.udp_state] || player.udp_state}`,
+    );
+    stateCell.append(channels);
     appendCell(row, player.ping_ms == null ? "—" : `${player.ping_ms} ms`, "ping");
     appendCell(row, formatQuality(player.local_connection_quality));
-    appendCell(row, `${formatBytes(player.bytes_sent)} / ${formatBytes(player.bytes_received)}`);
+    const trafficCell = appendCell(
+        row,
+        `Σ ${formatBytes(player.bytes_sent)} / ${formatBytes(player.bytes_received)}`,
+    );
+    const trafficDetails = document.createElement("div");
+    trafficDetails.className = "steamid";
+    setText(
+        trafficDetails,
+        `TCP ${formatBytes(player.tcp_bytes_sent)} / ${formatBytes(player.tcp_bytes_received)}; ` +
+        `UDP ${formatBytes(player.udp_bytes_sent)} / ${formatBytes(player.udp_bytes_received)} ` +
+        `(${player.udp_datagrams_sent}/${player.udp_datagrams_received}, drops ${player.udp_dropped_datagrams})`,
+    );
+    trafficCell.append(trafficDetails);
     appendCell(
         row,
-        player.pending_reliable_bytes == null ? "—" : formatBytes(player.pending_reliable_bytes),
+        player.pending_reliable_bytes == null
+            ? "—"
+            : `R ${formatBytes(player.pending_reliable_bytes)} / U ${formatBytes(player.pending_unreliable_bytes || 0)}`,
     );
     if (canManage) {
         const actions = appendCell(row, "", "actions");

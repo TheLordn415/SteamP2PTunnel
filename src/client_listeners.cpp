@@ -10,7 +10,8 @@ ClientListeners::ClientListeners(asio::io_context& io_context) : io_context_{io_
 
 std::uint16_t ClientListeners::start(const ClientListenerOptions& options,
                                      TcpHandler tcp_handler, UdpHandler udp_handler,
-                                     ErrorHandler udp_error_handler) {
+                                     ErrorHandler udp_error_handler,
+                                     DropHandler udp_drop_handler) {
     if (tcp_server_ || udp_forwarder_ || selected_port_ != 0U) {
         throw ClientListenersError("Client listeners are already active");
     }
@@ -38,7 +39,8 @@ std::uint16_t ClientListeners::start(const ClientListenerOptions& options,
                 udp = std::make_shared<UdpForwarder>(io_context_);
                 static_cast<void>(udp->start_client(
                     options.bind_host, static_cast<std::uint16_t>(candidate),
-                    options.udp_endpoint_idle_timeout, udp_handler, udp_error_handler));
+                    options.udp_endpoint_idle_timeout, udp_handler, udp_error_handler,
+                    udp_drop_handler));
             }
         } catch (const std::exception& error) {
             last_error = error.what();

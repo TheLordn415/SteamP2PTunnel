@@ -29,7 +29,8 @@ UdpForwarder::~UdpForwarder() {
 
 std::uint16_t UdpForwarder::start_client(const std::string& bind_host, const std::uint16_t port,
                                          const std::chrono::seconds endpoint_idle_timeout,
-                                         DatagramHandler handler, ErrorHandler error_handler) {
+                                         DatagramHandler handler, ErrorHandler error_handler,
+                                         DropHandler drop_handler) {
     if (role_ != Role::none || port == 0U || endpoint_idle_timeout <= std::chrono::seconds::zero() ||
         !handler) {
         throw UdpForwarderError("Client UDP listener options are invalid");
@@ -57,6 +58,7 @@ std::uint16_t UdpForwarder::start_client(const std::string& bind_host, const std
     endpoint_idle_timeout_ = endpoint_idle_timeout;
     datagram_handler_ = std::move(handler);
     error_handler_ = std::move(error_handler);
+    drop_handler_ = std::move(drop_handler);
     selected_port_ = port;
     running_ = true;
     begin_receive();
@@ -65,7 +67,7 @@ std::uint16_t UdpForwarder::start_client(const std::string& bind_host, const std
 
 void UdpForwarder::start_host(std::string target_host, const std::uint16_t target_port,
                               DatagramHandler handler, ReadyHandler ready_handler,
-                              ErrorHandler error_handler) {
+                              ErrorHandler error_handler, DropHandler drop_handler) {
     if (role_ != Role::none || target_host.empty() || target_port == 0U || !handler ||
         !ready_handler) {
         throw UdpForwarderError("Host UDP target options are invalid");
@@ -76,6 +78,7 @@ void UdpForwarder::start_host(std::string target_host, const std::uint16_t targe
     datagram_handler_ = std::move(handler);
     ready_handler_ = std::move(ready_handler);
     error_handler_ = std::move(error_handler);
+    drop_handler_ = std::move(drop_handler);
     begin_host_resolve(true);
 }
 
@@ -146,7 +149,7 @@ void UdpForwarder::begin_receive() {
                 self->has_client_endpoint_ = true;
             } else if (self->receive_endpoint_ != self->client_endpoint_) {
                 accepted = false;
-                self->dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+                self->record_async_drop();
             }
             if (accepted) {
                 self->client_last_activity_ = now;
@@ -199,6 +202,9 @@ void UdpForwarder::begin_host_resolve(const bool initial_attempt) {
                 if (error) {
                     self->running_ = false;
                     self->pending_send_.reset();
+                    if (!initial_attempt && self->send_slot_claimed_) {
+                        self->record_async_drop();
+                    }
                     self->release_send_slot();
                     if (initial_attempt && self->ready_handler_) {
                         std::exchange(self->ready_handler_, {})(error);
@@ -232,7 +238,7 @@ void UdpForwarder::perform_send(std::shared_ptr<std::vector<std::byte>> datagram
         return;
     }
     if (!running_ || (role_ == Role::client && !has_client_endpoint_)) {
-        dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+        record_async_drop();
         release_send_slot();
         return;
     }
@@ -243,7 +249,7 @@ void UdpForwarder::perform_send(std::shared_ptr<std::vector<std::byte>> datagram
         self->release_send_slot();
         if (error) {
             if (error != asio::error::operation_aborted) {
-                self->dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+                self->record_async_drop();
                 self->handle_socket_failure("UDP send failed", error);
             }
             return;
@@ -266,6 +272,13 @@ void UdpForwarder::handle_socket_failure(const std::string& context,
     socket_.close(ignored);
     if (error_handler_) {
         error_handler_(socket_error(context, error));
+    }
+}
+
+void UdpForwarder::record_async_drop() {
+    dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+    if (drop_handler_) {
+        drop_handler_();
     }
 }
 

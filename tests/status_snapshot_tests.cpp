@@ -11,9 +11,9 @@ TEST_CASE("Status snapshot preserves 64-bit Steam identifiers as JSON strings") 
     constexpr std::uint64_t steam_id = 76561198000000001ULL;
     constexpr std::uint64_t lobby_id = 109775241234567890ULL;
     steam_tunnel::StatusSnapshot snapshot{
-        .application_version = "0.3.0",
+        .application_version = "0.4.0",
         .mode = "host",
-        .tunnel_type = "tcp",
+        .tunnel_type = "both",
         .lobby_id = lobby_id,
         .session_status = "active",
         .local_steam_id = steam_id,
@@ -27,26 +27,43 @@ TEST_CASE("Status snapshot preserves 64-bit Steam identifiers as JSON strings") 
             .ping_ms = 27,
             .local_connection_quality = 0.99F,
             .pending_reliable_bytes = 12U,
-            .bytes_sent = 1024U,
-            .bytes_received = 2048U,
+            .pending_unreliable_bytes = 4U,
+            .tcp_state = "active",
+            .udp_state = "active",
+            .tcp_bytes_sent = 1024U,
+            .tcp_bytes_received = 2048U,
+            .udp_bytes_sent = 128U,
+            .udp_bytes_received = 256U,
+            .udp_datagrams_sent = 3U,
+            .udp_datagrams_received = 4U,
+            .udp_dropped_datagrams = 1U,
+            .bytes_sent = 1152U,
+            .bytes_received = 2304U,
         }},
         .generated_at = std::chrono::system_clock::time_point{std::chrono::milliseconds{1234}},
     };
 
     const nlohmann::json document =
         nlohmann::json::parse(steam_tunnel::serialize_status_snapshot(snapshot));
-    REQUIRE(document.at("schema_version") == 1U);
+    REQUIRE(document.at("schema_version") == 2U);
+    REQUIRE(document.at("application").at("tunnel_type") == "both");
     REQUIRE(document.at("lobby").at("id") == std::to_string(lobby_id));
     REQUIRE(document.at("local_user").at("steam_id") == std::to_string(steam_id));
     REQUIRE(document.at("players").at(0).at("steam_id") == std::to_string(steam_id));
     REQUIRE(document.at("players").at(0).at("ping_ms") == 27);
     REQUIRE(document.at("players").at(0).at("connection_state") == "active");
+    REQUIRE(document.at("players").at(0).at("tcp_state") == "active");
+    REQUIRE(document.at("players").at(0).at("udp_state") == "active");
+    REQUIRE(document.at("players").at(0).at("pending_unreliable_bytes") == 4U);
+    REQUIRE(document.at("players").at(0).at("udp_datagrams_sent") == 3U);
+    REQUIRE(document.at("players").at(0).at("udp_dropped_datagrams") == 1U);
+    REQUIRE(document.at("players").at(0).at("bytes_sent") == 1152U);
     REQUIRE(document.at("generated_at_unix_ms") == 1234);
 }
 
 TEST_CASE("Unavailable status metrics are serialized as null") {
     const steam_tunnel::StatusSnapshot snapshot{
-        .application_version = "0.3.0",
+        .application_version = "0.4.0",
         .mode = "client",
         .players = {{
             .steam_id = 76561198000000002ULL,
