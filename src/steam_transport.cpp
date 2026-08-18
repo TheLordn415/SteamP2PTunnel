@@ -160,6 +160,23 @@ steam_networking_availability_name(const ESteamNetworkingAvailability availabili
     }
 }
 
+int steam_send_flags(const DeliveryMode mode) noexcept {
+    return mode == DeliveryMode::reliable ? k_nSteamNetworkingSend_Reliable
+                                          : k_nSteamNetworkingSend_UnreliableNoDelay;
+}
+
+std::optional<SendOutcome> classify_steam_send_result(const DeliveryMode mode,
+                                                      const EResult result) noexcept {
+    if (result == k_EResultOK) {
+        return SendOutcome::queued;
+    }
+    if (mode == DeliveryMode::unreliable_no_delay &&
+        (result == k_EResultIgnored || result == k_EResultLimitExceeded)) {
+        return SendOutcome::dropped;
+    }
+    return std::nullopt;
+}
+
 SteamTransport::SteamTransport()
     : sockets_{SteamNetworkingSockets()}, utils_{SteamNetworkingUtils()} {
     if (sockets_ == nullptr || utils_ == nullptr) {
@@ -213,8 +230,9 @@ HSteamNetConnection SteamTransport::connect(const std::uint64_t remote_steam_id,
     return connection;
 }
 
-void SteamTransport::send(const HSteamNetConnection connection,
-                          const std::span<const std::byte> data) const {
+SendOutcome SteamTransport::send(const HSteamNetConnection connection,
+                                 const std::span<const std::byte> data,
+                                 const DeliveryMode mode) const {
     if (data.empty() || data.size() > std::numeric_limits<std::uint32_t>::max()) {
         throw SteamTransportError("Outgoing Steam message size is invalid");
     }
@@ -227,10 +245,12 @@ void SteamTransport::send(const HSteamNetConnection connection,
 
     const EResult result = sockets_->SendMessageToConnection(
         connection, data.data(), static_cast<std::uint32_t>(data.size()),
-        k_nSteamNetworkingSend_Reliable, nullptr);
-    if (result != k_EResultOK) {
-        throw SteamTransportError("Steam failed to queue a reliable message");
+        steam_send_flags(mode), nullptr);
+    if (const std::optional<SendOutcome> outcome = classify_steam_send_result(mode, result)) {
+        return *outcome;
     }
+    throw SteamTransportError("Steam failed to queue a message (EResult " +
+                              std::to_string(static_cast<int>(result)) + ")");
 }
 
 std::vector<TransportMessage> SteamTransport::receive_messages(const std::size_t max_messages) {

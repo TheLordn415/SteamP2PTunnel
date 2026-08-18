@@ -20,3 +20,29 @@ TEST_CASE("Unknown Steam connection end codes retain their diagnostic category")
     REQUIRE(steam_tunnel::steam_connection_end_name(5999) == "Misc");
     REQUIRE(steam_tunnel::steam_connection_end_name(9999) == "Unknown");
 }
+
+TEST_CASE("Steam send modes map to the exact networking flags") {
+    REQUIRE(steam_tunnel::steam_send_flags(steam_tunnel::DeliveryMode::reliable) ==
+            k_nSteamNetworkingSend_Reliable);
+    REQUIRE(steam_tunnel::steam_send_flags(
+                steam_tunnel::DeliveryMode::unreliable_no_delay) ==
+            k_nSteamNetworkingSend_UnreliableNoDelay);
+}
+
+TEST_CASE("Only expected unreliable queue pressure is reported as a dropped datagram") {
+    using steam_tunnel::DeliveryMode;
+    using steam_tunnel::SendOutcome;
+
+    REQUIRE(steam_tunnel::classify_steam_send_result(DeliveryMode::reliable, k_EResultOK) ==
+            SendOutcome::queued);
+    REQUIRE_FALSE(steam_tunnel::classify_steam_send_result(DeliveryMode::reliable,
+                                                            k_EResultIgnored));
+    REQUIRE(steam_tunnel::classify_steam_send_result(DeliveryMode::unreliable_no_delay,
+                                                      k_EResultIgnored) ==
+            SendOutcome::dropped);
+    REQUIRE(steam_tunnel::classify_steam_send_result(DeliveryMode::unreliable_no_delay,
+                                                      k_EResultLimitExceeded) ==
+            SendOutcome::dropped);
+    REQUIRE_FALSE(steam_tunnel::classify_steam_send_result(
+        DeliveryMode::unreliable_no_delay, k_EResultInvalidParam));
+}

@@ -545,14 +545,13 @@ void TunnelSession::schedule_health_check() {
     }));
 }
 
-bool TunnelSession::send_frame(const Frame& frame) {
+bool TunnelSession::send_frame(const Frame& frame, const DeliveryMode mode) {
     if (state_ == SessionState::stopped) {
         return false;
     }
     try {
         const std::vector<std::byte> wire = TunnelProtocol::serialize(frame);
-        send_handler_(wire);
-        return true;
+        return send_handler_(wire, mode) == SendOutcome::queued;
     } catch (const std::exception& error) {
         terminate(std::string{"Failed to send Steam message: "} + error.what(), true);
         return false;

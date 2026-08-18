@@ -1,5 +1,6 @@
 #pragma once
 
+#include "steam_tunnel/delivery.hpp"
 #include "steam_tunnel/tcp_connector.hpp"
 #include "steam_tunnel/tunnel_protocol.hpp"
 
@@ -60,7 +61,8 @@ struct TunnelSessionStatistics {
 /** @brief Bridges one Steam P2P connection and one active local TCP stream. */
 class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   public:
-    using SendHandler = std::function<void(std::span<const std::byte>)>;
+    using SendHandler =
+        std::function<SendOutcome(std::span<const std::byte>, DeliveryMode)>;
     using PendingBytesHandler = std::function<std::size_t()>;
     using CloseTransportHandler = std::function<void(int, std::string)>;
     using StateHandler = std::function<void(SessionState, const std::string&)>;
@@ -125,7 +127,8 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void start_handshake_timeout();
     void start_health_check();
     void schedule_health_check();
-    [[nodiscard]] bool send_frame(const Frame& frame);
+    [[nodiscard]] bool send_frame(const Frame& frame,
+                                  DeliveryMode mode = DeliveryMode::reliable);
     [[nodiscard]] bool send_data(std::vector<std::byte> payload);
     void protocol_violation(const std::string& reason);
     void close_stream(std::uint16_t code, const std::string& reason, bool notify_remote);

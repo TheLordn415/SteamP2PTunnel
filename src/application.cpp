@@ -635,8 +635,9 @@ class Application::Impl final {
         const std::string remote_label = steam_runtime_->user_label(remote_steam_id);
         auto session = std::make_shared<TunnelSession>(
             io_context_, make_session_options(role, remote_steam_id),
-            [this, connection](const std::span<const std::byte> wire) {
-                steam_transport_->send(connection, wire);
+            [this, connection](const std::span<const std::byte> wire,
+                               const DeliveryMode mode) {
+                return steam_transport_->send(connection, wire, mode);
             },
             [this, connection] { return steam_transport_->pending_reliable_bytes(connection); },
             [this, connection](const int reason, std::string message) {

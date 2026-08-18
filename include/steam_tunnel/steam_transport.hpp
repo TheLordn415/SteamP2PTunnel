@@ -1,5 +1,7 @@
 #pragma once
 
+#include "steam_tunnel/delivery.hpp"
+
 #include <steam/isteamnetworkingsockets.h>
 #include <steam/steam_api.h>
 
@@ -79,6 +81,9 @@ steam_connection_state_name(ESteamNetworkingConnectionState state) noexcept;
 [[nodiscard]] std::string_view steam_connection_end_name(int reason) noexcept;
 [[nodiscard]] std::string_view
 steam_networking_availability_name(ESteamNetworkingAvailability availability) noexcept;
+[[nodiscard]] int steam_send_flags(DeliveryMode mode) noexcept;
+[[nodiscard]] std::optional<SendOutcome>
+classify_steam_send_result(DeliveryMode mode, EResult result) noexcept;
 
 /** @brief Owned copy of one reliable SteamNetworkingSockets message. */
 struct TransportMessage {
@@ -87,7 +92,7 @@ struct TransportMessage {
     std::vector<std::byte> data;
 };
 
-/** @brief Owns a P2P listener, connections, poll group, and reliable message I/O. */
+/** @brief Owns a P2P listener, connections, poll group, and message I/O. */
 class SteamTransport final {
   public:
     using AuthorizationHandler = std::function<bool(std::uint64_t)>;
@@ -108,8 +113,10 @@ class SteamTransport final {
     [[nodiscard]] HSteamNetConnection connect(std::uint64_t remote_steam_id,
                                               std::uint16_t virtual_port);
 
-    /** @brief Sends one reliable ordered message. */
-    void send(HSteamNetConnection connection, std::span<const std::byte> data) const;
+    /** @brief Sends one message with the requested delivery guarantees. */
+    [[nodiscard]] SendOutcome send(HSteamNetConnection connection,
+                                   std::span<const std::byte> data,
+                                   DeliveryMode mode = DeliveryMode::reliable) const;
 
     /** @brief Drains up to max_messages messages from the shared poll group. */
     [[nodiscard]] std::vector<TransportMessage> receive_messages(std::size_t max_messages = 32);

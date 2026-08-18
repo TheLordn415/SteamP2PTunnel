@@ -60,8 +60,9 @@ TEST_CASE("Client session emits a validated peer handshake before local TCP conn
     bool transport_closed = false;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, client_options(),
-        [&](const std::span<const std::byte> message) {
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
             sent_messages.emplace_back(message.begin(), message.end());
+            return steam_tunnel::SendOutcome::queued;
         },
         [] { return 0U; }, [&](int, std::string) { transport_closed = true; });
     session->start();
@@ -90,8 +91,9 @@ TEST_CASE("Host session rejects a handshake with the wrong nonce") {
     bool transport_closed = false;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, options,
-        [&](const std::span<const std::byte> message) {
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
             sent_messages.emplace_back(message.begin(), message.end());
+            return steam_tunnel::SendOutcome::queued;
         },
         [] { return 0U; }, [&](int, std::string) { transport_closed = true; });
     session->start();
@@ -133,8 +135,9 @@ TEST_CASE("Host session opens an independent target TCP server connection") {
     std::vector<std::vector<std::byte>> sent_messages;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, options,
-        [&](const std::span<const std::byte> message) {
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
             sent_messages.emplace_back(message.begin(), message.end());
+            return steam_tunnel::SendOutcome::queued;
         },
         [] { return 0U; }, [](int, std::string) {});
     session->start();
@@ -179,8 +182,9 @@ TEST_CASE("Host session returns to waiting when target TCP server is unavailable
     std::vector<std::vector<std::byte>> sent_messages;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, options,
-        [&](const std::span<const std::byte> message) {
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
             sent_messages.emplace_back(message.begin(), message.end());
+            return steam_tunnel::SendOutcome::queued;
         },
         [] { return 0U; }, [](int, std::string) {});
     session->start();
@@ -234,7 +238,11 @@ TEST_CASE("Two Host sessions connect to target TCP server independently") {
 
     const auto make_host = [&](steam_tunnel::TunnelSessionOptions options) {
         return std::make_shared<steam_tunnel::TunnelSession>(
-            io_context, std::move(options), [](std::span<const std::byte>) {}, [] { return 0U; },
+            io_context, std::move(options),
+            [](std::span<const std::byte>, steam_tunnel::DeliveryMode) {
+                return steam_tunnel::SendOutcome::queued;
+            },
+            [] { return 0U; },
             [](int, std::string) {});
     };
     const auto first = make_host(first_options);
@@ -272,8 +280,9 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     std::vector<std::vector<std::byte>> sent_messages;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, client_options(),
-        [&](const std::span<const std::byte> message) {
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
             sent_messages.emplace_back(message.begin(), message.end());
+            return steam_tunnel::SendOutcome::queued;
         },
         [] { return 0U; }, [](int, std::string) {});
     session->start();
@@ -336,8 +345,9 @@ TEST_CASE("Client session accepts a new local stream after the previous stream c
     std::vector<std::vector<std::byte>> sent_messages;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, client_options(),
-        [&](const std::span<const std::byte> message) {
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
             sent_messages.emplace_back(message.begin(), message.end());
+            return steam_tunnel::SendOutcome::queued;
         },
         [] { return 0U; }, [](int, std::string) {});
     session->start();
@@ -391,8 +401,9 @@ TEST_CASE("Steam send queue overflow closes only the active client stream") {
     std::vector<std::vector<std::byte>> sent_messages;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, options,
-        [&](const std::span<const std::byte> message) {
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
             sent_messages.emplace_back(message.begin(), message.end());
+            return steam_tunnel::SendOutcome::queued;
         },
         [&] { return options.queue_limit_bytes; }, [](int, std::string) {});
     session->start();
@@ -425,7 +436,11 @@ TEST_CASE("Steam transport disconnect stops the session without a close callback
     asio::io_context io_context;
     bool transport_close_requested = false;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
-        io_context, client_options(), [](std::span<const std::byte>) {}, [] { return 0U; },
+        io_context, client_options(),
+        [](std::span<const std::byte>, steam_tunnel::DeliveryMode) {
+            return steam_tunnel::SendOutcome::queued;
+        },
+        [] { return 0U; },
         [&](int, std::string) { transport_close_requested = true; });
     session->start();
 
@@ -464,11 +479,17 @@ TEST_CASE("Client and Host sessions bridge a local TCP echo through a test trans
     std::shared_ptr<steam_tunnel::TunnelSession> client;
     host = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, host_options,
-        [&](const std::span<const std::byte> message) { client->receive_wire_message(message); },
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
+            client->receive_wire_message(message);
+            return steam_tunnel::SendOutcome::queued;
+        },
         [] { return 0U; }, [](int, std::string) {});
     client = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, client_options(),
-        [&](const std::span<const std::byte> message) { host->receive_wire_message(message); },
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
+            host->receive_wire_message(message);
+            return steam_tunnel::SendOutcome::queued;
+        },
         [] { return 0U; }, [](int, std::string) {});
     host->start();
     client->start();
