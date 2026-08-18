@@ -38,12 +38,14 @@ std::string portable_error_message(const std::string_view context, const std::er
 TunnelSession::TunnelSession(asio::io_context& io_context, TunnelSessionOptions options,
                              SendHandler send_handler, PendingBytesHandler pending_bytes_handler,
                              CloseTransportHandler close_transport_handler,
-                             StateHandler state_handler, ReadyHandler ready_handler)
+                             StateHandler state_handler, ReadyHandler ready_handler,
+                             UdpDeliveryHandler udp_delivery_handler)
     : io_context_{io_context}, strand_{asio::make_strand(io_context)}, options_{std::move(options)},
       send_handler_{std::move(send_handler)},
       pending_bytes_handler_{std::move(pending_bytes_handler)},
       close_transport_handler_{std::move(close_transport_handler)},
       state_handler_{std::move(state_handler)}, ready_handler_{std::move(ready_handler)},
+      udp_delivery_handler_{std::move(udp_delivery_handler)},
       handshake_timer_{strand_}, health_timer_{strand_},
       aggregation_timer_{strand_}, backpressure_timer_{strand_},
       last_incoming_activity_{std::chrono::steady_clock::now()},
@@ -110,6 +112,36 @@ bool TunnelSession::try_attach_client_socket(asio::ip::tcp::socket socket) {
     return true;
 }
 
+void TunnelSession::receive_local_udp_datagram(const std::span<const std::byte> datagram) {
+    if (!supports_udp(options_.connection_type) || datagram.size() >
+                                                      TunnelProtocol::max_udp_datagram_payload_size) {
+        udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+        return;
+    }
+    std::vector<std::byte> owned{datagram.begin(), datagram.end()};
+    const std::shared_ptr<TunnelSession> self = shared_from_this();
+    asio::post(strand_, [self, datagram = std::move(owned)]() mutable {
+        if (self->state_ == SessionState::stopped || !self->peer_ready_) {
+            self->udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+            return;
+        }
+        const std::size_t size = datagram.size();
+        if (self->send_frame(Frame{
+                .type = FrameType::udp_datagram,
+                .channel_id = TunnelProtocol::udp_channel_id,
+                .payload = std::move(datagram),
+            },
+                             DeliveryMode::unreliable_no_delay)) {
+            self->udp_to_steam_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+            self->udp_to_steam_bytes_.fetch_add(size, std::memory_order_relaxed);
+            self->udp_active_ = true;
+            self->update_observable_state("UDP datagram forwarded to Steam");
+        } else if (self->state_ != SessionState::stopped) {
+            self->udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+        }
+    });
+}
+
 void TunnelSession::receive_wire_message(const std::span<const std::byte> wire_message) {
     std::vector<std::byte> owned{wire_message.begin(), wire_message.end()};
     const std::shared_ptr<TunnelSession> self = shared_from_this();
@@ -138,6 +170,11 @@ TunnelSessionStatistics TunnelSession::statistics() const noexcept {
     return {
         .tcp_to_steam_bytes = tcp_to_steam_bytes_,
         .steam_to_tcp_bytes = steam_to_tcp_bytes_,
+        .udp_to_steam_bytes = udp_to_steam_bytes_,
+        .steam_to_udp_bytes = steam_to_udp_bytes_,
+        .udp_to_steam_datagrams = udp_to_steam_datagrams_,
+        .steam_to_udp_datagrams = steam_to_udp_datagrams_,
+        .udp_dropped_datagrams = udp_dropped_datagrams_,
     };
 }
 
@@ -186,7 +223,7 @@ void TunnelSession::handle_frame(Frame frame) {
         handle_error(frame);
         break;
     case FrameType::udp_datagram:
-        protocol_violation("UDP is not initialized");
+        handle_udp_datagram(std::move(frame));
         break;
     default:
         protocol_violation("Unsupported frame type");
@@ -208,6 +245,25 @@ void TunnelSession::handle_session_open(const Frame& frame) {
             ResultMessage{.result_code = handshake_rejected,
                           .message = "Session identity, version, or connection type mismatch"})));
         terminate("Rejected incompatible or unauthorized handshake", true);
+        return;
+    }
+    if (supports_udp(options_.connection_type)) {
+        begin_host_udp_prepare();
+        return;
+    }
+    complete_host_session_open({});
+}
+
+void TunnelSession::complete_host_session_open(const std::error_code& error) {
+    if (state_ == SessionState::stopped || peer_ready_) {
+        return;
+    }
+    if (error) {
+        const std::string message = portable_error_message("Target UDP endpoint unavailable", error);
+        static_cast<void>(send_frame(TunnelProtocol::make_result(
+            FrameType::session_open_response, 0U,
+            ResultMessage{.result_code = backend_unavailable, .message = message})));
+        terminate(message, true);
         return;
     }
     peer_ready_ = true;
@@ -289,6 +345,28 @@ void TunnelSession::handle_tcp_close(const Frame& frame) {
                  false);
 }
 
+void TunnelSession::handle_udp_datagram(Frame frame) {
+    if (!peer_ready_ || !supports_udp(options_.connection_type) ||
+        frame.channel_id != TunnelProtocol::udp_channel_id) {
+        protocol_violation("UDP datagram references an unavailable channel");
+        return;
+    }
+    SendOutcome outcome = SendOutcome::dropped;
+    if (options_.role == SessionRole::host && host_udp_forwarder_) {
+        outcome = host_udp_forwarder_->try_send(frame.payload);
+    } else if (options_.role == SessionRole::client && udp_delivery_handler_) {
+        outcome = udp_delivery_handler_(frame.payload);
+    }
+    if (outcome == SendOutcome::dropped) {
+        udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+        return;
+    }
+    steam_to_udp_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+    steam_to_udp_bytes_.fetch_add(frame.payload.size(), std::memory_order_relaxed);
+    udp_active_ = true;
+    update_observable_state("UDP datagram forwarded locally");
+}
+
 void TunnelSession::handle_error(const Frame& frame) {
     const ErrorMessage error = TunnelProtocol::parse_error(frame);
     const std::string reason = error.message.empty() ? "Remote protocol error" : error.message;
@@ -340,6 +418,36 @@ void TunnelSession::begin_host_backend_connect(const std::uint32_t channel_id) {
                 self->begin_tcp_read();
             });
         });
+}
+
+void TunnelSession::begin_host_udp_prepare() {
+    host_udp_forwarder_ = std::make_shared<UdpForwarder>(io_context_);
+    const std::weak_ptr<TunnelSession> weak = weak_from_this();
+    try {
+        host_udp_forwarder_->start_host(
+            options_.target_host, options_.target_port,
+            [weak](const std::span<const std::byte> datagram) {
+                if (const std::shared_ptr<TunnelSession> self = weak.lock()) {
+                    self->receive_local_udp_datagram(datagram);
+                }
+            },
+            [weak](const std::error_code& error) {
+                if (const std::shared_ptr<TunnelSession> self = weak.lock()) {
+                    asio::post(self->strand_,
+                               [self, error] { self->complete_host_session_open(error); });
+                }
+            },
+            [weak](const std::string& reason) {
+                if (const std::shared_ptr<TunnelSession> self = weak.lock()) {
+                    asio::post(self->strand_, [self, reason] {
+                        self->udp_active_ = false;
+                        self->update_observable_state(reason);
+                    });
+                }
+            });
+    } catch (const std::exception&) {
+        complete_host_session_open(std::make_error_code(std::errc::invalid_argument));
+    }
 }
 
 void TunnelSession::begin_tcp_read() {
@@ -635,6 +743,11 @@ void TunnelSession::terminate(const std::string& reason, const bool request_tran
         return;
     }
     clear_stream_resources();
+    if (host_udp_forwarder_) {
+        host_udp_forwarder_->stop();
+        host_udp_forwarder_.reset();
+    }
+    udp_active_ = false;
     std::error_code ignored;
     health_timer_.cancel(ignored);
     update_state(SessionState::stopped, reason);
@@ -656,7 +769,7 @@ void TunnelSession::update_observable_state(const std::string& reason) {
     }
     if (!peer_ready_ || (tcp_channel_id_ != 0U && !tcp_active_)) {
         update_state(SessionState::handshaking, reason);
-    } else if (tcp_active_) {
+    } else if (tcp_active_ || udp_active_) {
         update_state(SessionState::active, reason);
     } else {
         update_state(SessionState::waiting, reason);

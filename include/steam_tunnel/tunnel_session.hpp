@@ -3,6 +3,7 @@
 #include "steam_tunnel/delivery.hpp"
 #include "steam_tunnel/tcp_connector.hpp"
 #include "steam_tunnel/tunnel_protocol.hpp"
+#include "steam_tunnel/udp_forwarder.hpp"
 
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
@@ -56,6 +57,11 @@ struct TunnelSessionOptions {
 struct TunnelSessionStatistics {
     std::uint64_t tcp_to_steam_bytes{};
     std::uint64_t steam_to_tcp_bytes{};
+    std::uint64_t udp_to_steam_bytes{};
+    std::uint64_t steam_to_udp_bytes{};
+    std::uint64_t udp_to_steam_datagrams{};
+    std::uint64_t steam_to_udp_datagrams{};
+    std::uint64_t udp_dropped_datagrams{};
 };
 
 /** @brief Bridges one Steam P2P connection and one active local TCP stream. */
@@ -67,6 +73,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     using CloseTransportHandler = std::function<void(int, std::string)>;
     using StateHandler = std::function<void(SessionState, const std::string&)>;
     using ReadyHandler = std::function<void()>;
+    using UdpDeliveryHandler = std::function<SendOutcome(std::span<const std::byte>)>;
 
     /**
      * @brief Constructs an inactive session with non-owning transport callbacks.
@@ -75,7 +82,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     TunnelSession(asio::io_context& io_context, TunnelSessionOptions options,
                   SendHandler send_handler, PendingBytesHandler pending_bytes_handler,
                   CloseTransportHandler close_transport_handler, StateHandler state_handler = {},
-                  ReadyHandler ready_handler = {});
+                  ReadyHandler ready_handler = {}, UdpDeliveryHandler udp_delivery_handler = {});
 
     /** @brief Starts connection-level heartbeat and idle detection. */
     void start();
@@ -85,6 +92,9 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
      * @return false when another stream is active or the session is not a Client session.
      */
     [[nodiscard]] bool try_attach_client_socket(asio::ip::tcp::socket socket);
+
+    /** @brief Queues one complete local or target UDP datagram for Steam delivery. */
+    void receive_local_udp_datagram(std::span<const std::byte> datagram);
 
     /** @brief Queues one complete Steam wire message for validation and processing. */
     void receive_wire_message(std::span<const std::byte> wire_message);
@@ -113,9 +123,12 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void handle_tcp_open_response(const Frame& frame);
     void handle_tcp_data(Frame frame);
     void handle_tcp_close(const Frame& frame);
+    void handle_udp_datagram(Frame frame);
     void handle_error(const Frame& frame);
 
     void begin_host_backend_connect(std::uint32_t channel_id);
+    void begin_host_udp_prepare();
+    void complete_host_session_open(const std::error_code& error);
     void begin_tcp_read();
     void schedule_backpressure_check();
     void on_tcp_read(const std::error_code& error, std::size_t transferred);
@@ -145,9 +158,11 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     CloseTransportHandler close_transport_handler_;
     StateHandler state_handler_;
     ReadyHandler ready_handler_;
+    UdpDeliveryHandler udp_delivery_handler_;
 
     std::optional<asio::ip::tcp::socket> tcp_socket_;
     std::shared_ptr<TcpConnector> connector_;
+    std::shared_ptr<UdpForwarder> host_udp_forwarder_;
     asio::steady_timer handshake_timer_;
     asio::steady_timer health_timer_;
     asio::steady_timer aggregation_timer_;
@@ -166,6 +181,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     bool aggregation_timer_active_{};
     std::atomic_bool peer_ready_{};
     bool tcp_active_{};
+    std::atomic_bool udp_active_{};
     std::atomic_bool started_{};
     std::atomic_bool tcp_slot_claimed_{};
     std::atomic<SessionState> state_{SessionState::waiting};
@@ -173,6 +189,11 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     std::chrono::steady_clock::time_point last_ping_sent_;
     std::atomic_uint64_t tcp_to_steam_bytes_{};
     std::atomic_uint64_t steam_to_tcp_bytes_{};
+    std::atomic_uint64_t udp_to_steam_bytes_{};
+    std::atomic_uint64_t steam_to_udp_bytes_{};
+    std::atomic_uint64_t udp_to_steam_datagrams_{};
+    std::atomic_uint64_t steam_to_udp_datagrams_{};
+    std::atomic_uint64_t udp_dropped_datagrams_{};
 };
 
 } // namespace steam_tunnel

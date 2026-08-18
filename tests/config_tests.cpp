@@ -19,6 +19,20 @@ TEST_CASE("Missing configuration fields use safe defaults") {
     REQUIRE(config.pop_fallback_attempts == 3U);
     REQUIRE(config.status_page_enabled);
     REQUIRE(config.status_page_port == 8080U);
+    REQUIRE(config.connection_type == steam_tunnel::ConnectionType::tcp);
+}
+
+TEST_CASE("Connection type accepts only the documented uppercase values") {
+    REQUIRE(steam_tunnel::parse_config(R"({"connection_type":"TCP"})").connection_type ==
+            steam_tunnel::ConnectionType::tcp);
+    REQUIRE(steam_tunnel::parse_config(R"({"connection_type":"UDP"})").connection_type ==
+            steam_tunnel::ConnectionType::udp);
+    REQUIRE(steam_tunnel::parse_config(R"({"connection_type":"BOTH"})").connection_type ==
+            steam_tunnel::ConnectionType::both);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"connection_type":"udp"})"),
+                      steam_tunnel::ConfigError);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"connection_type":"QUIC"})"),
+                      steam_tunnel::ConfigError);
 }
 
 TEST_CASE("Local status page can be disabled or moved to another port") {

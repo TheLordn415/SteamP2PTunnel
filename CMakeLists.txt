@@ -37,6 +37,7 @@ add_library(steam_tunnel_core STATIC
     src/tcp_server.cpp
     src/tunnel_protocol.cpp
     src/tunnel_session.cpp
+    src/udp_forwarder.cpp
 )
 
 target_compile_features(steam_tunnel_core PUBLIC cxx_std_20)
@@ -165,6 +166,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/status_http_server_tests.cpp
         tests/tcp_tests.cpp
         tests/tunnel_session_tests.cpp
+        tests/udp_tests.cpp
     )
 
     function(configure_steam_tunnel_test target_name)

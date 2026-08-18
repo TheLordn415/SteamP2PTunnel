@@ -83,6 +83,51 @@ TEST_CASE("Client session emits a validated peer handshake before local TCP conn
     io_context.run_for(std::chrono::milliseconds{20});
 }
 
+TEST_CASE("Client UDP datagrams use unreliable no-delay delivery and preserve drops") {
+    asio::io_context io_context;
+    steam_tunnel::TunnelSessionOptions options = client_options();
+    options.connection_type = steam_tunnel::ConnectionType::udp;
+    std::vector<std::pair<std::vector<std::byte>, steam_tunnel::DeliveryMode>> sent_messages;
+    bool transport_closed = false;
+    bool drop_udp = false;
+    const auto session = std::make_shared<steam_tunnel::TunnelSession>(
+        io_context, options,
+        [&](const std::span<const std::byte> message, const steam_tunnel::DeliveryMode mode) {
+            sent_messages.emplace_back(std::vector<std::byte>{message.begin(), message.end()},
+                                       mode);
+            return drop_udp && mode == steam_tunnel::DeliveryMode::unreliable_no_delay
+                       ? steam_tunnel::SendOutcome::dropped
+                       : steam_tunnel::SendOutcome::queued;
+        },
+        [] { return 0U; }, [&](int, std::string) { transport_closed = true; });
+    session->start();
+    accept_client_peer(session, io_context);
+
+    const std::vector<std::byte> payload{std::byte{0x01}, std::byte{0x02}, std::byte{0x03}};
+    session->receive_local_udp_datagram(payload);
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{20});
+    REQUIRE(sent_messages.size() == 2U);
+    REQUIRE(sent_messages.back().second == steam_tunnel::DeliveryMode::unreliable_no_delay);
+    const steam_tunnel::Frame datagram =
+        steam_tunnel::TunnelProtocol::deserialize(sent_messages.back().first);
+    REQUIRE(datagram.type == steam_tunnel::FrameType::udp_datagram);
+    REQUIRE(datagram.payload == payload);
+    REQUIRE(session->statistics().udp_to_steam_datagrams == 1U);
+
+    drop_udp = true;
+    session->receive_local_udp_datagram({});
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{20});
+    REQUIRE(session->statistics().udp_dropped_datagrams == 1U);
+    REQUIRE_FALSE(transport_closed);
+    REQUIRE(session->state() != steam_tunnel::SessionState::stopped);
+
+    session->stop();
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{20});
+}
+
 TEST_CASE("Host session rejects a handshake with the wrong nonce") {
     asio::io_context io_context;
     steam_tunnel::TunnelSessionOptions options = client_options();
@@ -511,6 +556,70 @@ TEST_CASE("Client and Host sessions bridge a local TCP echo through a test trans
     std::array<std::byte, payload.size()> received{};
     asio::read(local_client, asio::buffer(received));
     REQUIRE(received == payload);
+
+    client->stop();
+    host->stop();
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{20});
+}
+
+TEST_CASE("Client and Host sessions bridge a UDP echo through unreliable tunnel frames") {
+    asio::io_context io_context;
+    asio::ip::udp::socket target{
+        io_context, asio::ip::udp::endpoint{asio::ip::address_v4::loopback(), 0}};
+    std::array<std::byte, 64> echo_buffer{};
+    asio::ip::udp::endpoint source;
+    target.async_receive_from(
+        asio::buffer(echo_buffer), source,
+        [&](const std::error_code& error, const std::size_t size) {
+            if (!error) {
+                target.async_send_to(asio::buffer(echo_buffer.data(), size), source,
+                                     [](const std::error_code&, std::size_t) {});
+            }
+        });
+
+    steam_tunnel::TunnelSessionOptions host_options = client_options();
+    host_options.role = steam_tunnel::SessionRole::host;
+    host_options.connection_type = steam_tunnel::ConnectionType::udp;
+    host_options.target_port = target.local_endpoint().port();
+    steam_tunnel::TunnelSessionOptions client_udp_options = client_options();
+    client_udp_options.connection_type = steam_tunnel::ConnectionType::udp;
+    std::shared_ptr<steam_tunnel::TunnelSession> host;
+    std::shared_ptr<steam_tunnel::TunnelSession> client;
+    std::vector<std::byte> response;
+    host = std::make_shared<steam_tunnel::TunnelSession>(
+        io_context, host_options,
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
+            client->receive_wire_message(message);
+            return steam_tunnel::SendOutcome::queued;
+        },
+        [] { return 0U; }, [](int, std::string) {});
+    client = std::make_shared<steam_tunnel::TunnelSession>(
+        io_context, client_udp_options,
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
+            host->receive_wire_message(message);
+            return steam_tunnel::SendOutcome::queued;
+        },
+        [] { return 0U; }, [](int, std::string) {}, steam_tunnel::TunnelSession::StateHandler{},
+        steam_tunnel::TunnelSession::ReadyHandler{},
+        [&](const std::span<const std::byte> datagram) {
+            response.assign(datagram.begin(), datagram.end());
+            return steam_tunnel::SendOutcome::queued;
+        });
+    host->start();
+    client->start();
+    io_context.run_for(std::chrono::milliseconds{80});
+
+    const std::vector<std::byte> payload{std::byte{0x10}, std::byte{0x20}, std::byte{0x30},
+                                         std::byte{0x40}};
+    client->receive_local_udp_datagram(payload);
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{160});
+    REQUIRE(response == payload);
+    REQUIRE(client->statistics().udp_to_steam_datagrams == 1U);
+    REQUIRE(client->statistics().steam_to_udp_datagrams == 1U);
+    REQUIRE(host->statistics().steam_to_udp_datagrams == 1U);
+    REQUIRE(host->statistics().udp_to_steam_datagrams == 1U);
 
     client->stop();
     host->stop();
