@@ -128,6 +128,54 @@ TEST_CASE("Client UDP datagrams use unreliable no-delay delivery and preserve dr
     io_context.run_for(std::chrono::milliseconds{20});
 }
 
+TEST_CASE("Closing the TCP channel leaves UDP active in a combined session") {
+    asio::io_context io_context;
+    steam_tunnel::TunnelSessionOptions options = client_options();
+    options.connection_type = steam_tunnel::ConnectionType::both;
+    std::vector<std::vector<std::byte>> sent_messages;
+    const auto session = std::make_shared<steam_tunnel::TunnelSession>(
+        io_context, options,
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
+            sent_messages.emplace_back(message.begin(), message.end());
+            return steam_tunnel::SendOutcome::queued;
+        },
+        [] { return 0U; }, [](int, std::string) {});
+    session->start();
+    accept_client_peer(session, io_context);
+
+    auto [local_socket, local_peer] = make_socket_pair(io_context);
+    REQUIRE(session->try_attach_client_socket(std::move(local_socket)));
+    io_context.run_for(std::chrono::milliseconds{10});
+    session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
+        steam_tunnel::TunnelProtocol::make_result(
+            steam_tunnel::FrameType::tcp_open_response, 1U,
+            steam_tunnel::ResultMessage{.result_code = 0U, .message = {}})));
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{10});
+    REQUIRE(session->state() == steam_tunnel::SessionState::active);
+
+    session->receive_wire_message(
+        steam_tunnel::TunnelProtocol::serialize(steam_tunnel::TunnelProtocol::make_tcp_close(
+            1U, steam_tunnel::CloseMessage{.code = 0U, .message = "TCP finished"})));
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{10});
+    REQUIRE(session->state() == steam_tunnel::SessionState::waiting);
+
+    const std::array<std::byte, 2> datagram{std::byte{0xaa}, std::byte{0xbb}};
+    session->receive_local_udp_datagram(datagram);
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{20});
+    REQUIRE(session->state() == steam_tunnel::SessionState::active);
+    REQUIRE(steam_tunnel::TunnelProtocol::deserialize(sent_messages.back()).type ==
+            steam_tunnel::FrameType::udp_datagram);
+    REQUIRE(session->statistics().udp_to_steam_datagrams == 1U);
+    static_cast<void>(local_peer);
+
+    session->stop();
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{20});
+}
+
 TEST_CASE("Host session rejects a handshake with the wrong nonce") {
     asio::io_context io_context;
     steam_tunnel::TunnelSessionOptions options = client_options();

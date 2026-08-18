@@ -27,6 +27,7 @@ configure_file(
 )
 
 add_library(steam_tunnel_core STATIC
+    src/client_listeners.cpp
     src/cli.cpp
     src/config.cpp
     src/runtime_paths.cpp
@@ -163,6 +164,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/tunnel_protocol_tests.cpp
     )
     add_executable(steam_tunnel_integration_tests
+        tests/client_listeners_tests.cpp
         tests/status_http_server_tests.cpp
         tests/tcp_tests.cpp
         tests/tunnel_session_tests.cpp

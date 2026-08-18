@@ -1,5 +1,6 @@
 #include "steam_tunnel/application.hpp"
 
+#include "steam_tunnel/client_listeners.hpp"
 #include "steam_tunnel/config.hpp"
 #include "steam_tunnel/lobby_manager.hpp"
 #include "steam_tunnel/logging.hpp"
@@ -9,9 +10,7 @@
 #include "steam_tunnel/status_snapshot.hpp"
 #include "steam_tunnel/steam_runtime.hpp"
 #include "steam_tunnel/steam_transport.hpp"
-#include "steam_tunnel/tcp_server.hpp"
 #include "steam_tunnel/tunnel_session.hpp"
-#include "steam_tunnel/udp_forwarder.hpp"
 #include "steam_tunnel/version.hpp"
 
 #include <asio/executor_work_guard.hpp>
@@ -661,8 +660,8 @@ class Application::Impl final {
             role == SessionRole::client
                 ? TunnelSession::UdpDeliveryHandler{[this](
                                                         const std::span<const std::byte> datagram) {
-                      return udp_forwarder_ ? udp_forwarder_->try_send(datagram)
-                                            : SendOutcome::dropped;
+                      return client_listeners_ ? client_listeners_->try_send_udp(datagram)
+                                               : SendOutcome::dropped;
                   }}
                 : TunnelSession::UdpDeliveryHandler{});
         return session;
@@ -700,55 +699,35 @@ class Application::Impl final {
 
     void start_client_listeners(const HSteamNetConnection connection) {
         const auto iterator = sessions_.find(connection);
-        if (iterator == sessions_.end() || tcp_server_ || udp_forwarder_) {
+        if (iterator == sessions_.end() || client_listeners_) {
             return;
         }
         const std::shared_ptr<TunnelSession> session = iterator->second;
         const std::weak_ptr<TunnelSession> weak_session = session;
-        std::uint16_t selected_port{};
-        if (supports_tcp(config_.connection_type)) {
-            tcp_server_ = std::make_shared<TcpServer>(io_context_);
-            selected_port = tcp_server_->start(
-                config_.client_bind_host, config_.client_port_range_start,
-                config_.client_port_range_end, options_.local_port,
-                [weak_session](asio::ip::tcp::socket socket) mutable {
-                    const std::shared_ptr<TunnelSession> active_session = weak_session.lock();
-                    if (!active_session ||
-                        !active_session->try_attach_client_socket(std::move(socket))) {
-                        spdlog::warn("Rejected an additional local TCP connection");
-                    }
-                });
-        }
-        if (supports_udp(config_.connection_type)) {
-            if (config_.connection_type == ConnectionType::both) {
-                throw UdpForwarderError("Combined listeners are not initialized atomically");
-            }
-            std::string last_error = "No UDP port candidates were checked";
-            const std::uint32_t first = options_.local_port.value_or(config_.client_port_range_start);
-            const std::uint32_t last = options_.local_port.value_or(config_.client_port_range_end);
-            for (std::uint32_t candidate = first; candidate <= last; ++candidate) {
-                auto forwarder = std::make_shared<UdpForwarder>(io_context_);
-                try {
-                    selected_port = forwarder->start_client(
-                        config_.client_bind_host, static_cast<std::uint16_t>(candidate),
-                        std::chrono::seconds{config_.idle_timeout_seconds},
-                        [weak_session](const std::span<const std::byte> datagram) {
-                            if (const std::shared_ptr<TunnelSession> active = weak_session.lock()) {
-                                active->receive_local_udp_datagram(datagram);
-                            }
-                        },
-                        [](const std::string& reason) { spdlog::error("{}", reason); });
-                    udp_forwarder_ = std::move(forwarder);
-                    break;
-                } catch (const UdpForwarderError& error) {
-                    last_error = error.what();
+        client_listeners_ = std::make_shared<ClientListeners>(io_context_);
+        const std::uint16_t selected_port = client_listeners_->start(
+            ClientListenerOptions{
+                .connection_type = config_.connection_type,
+                .bind_host = config_.client_bind_host,
+                .range_start = config_.client_port_range_start,
+                .range_end = config_.client_port_range_end,
+                .port_override = options_.local_port,
+                .udp_endpoint_idle_timeout =
+                    std::chrono::seconds{config_.idle_timeout_seconds},
+            },
+            [weak_session](asio::ip::tcp::socket socket) mutable {
+                const std::shared_ptr<TunnelSession> active_session = weak_session.lock();
+                if (!active_session ||
+                    !active_session->try_attach_client_socket(std::move(socket))) {
+                    spdlog::warn("Rejected an additional local TCP connection");
                 }
-            }
-            if (!udp_forwarder_) {
-                throw UdpForwarderError("Cannot bind the configured UDP port range: " +
-                                        last_error);
-            }
-        }
+            },
+            [weak_session](const std::span<const std::byte> datagram) {
+                if (const std::shared_ptr<TunnelSession> active = weak_session.lock()) {
+                    active->receive_local_udp_datagram(datagram);
+                }
+            },
+            [](const std::string& reason) { spdlog::error("{}", reason); });
 
         client_reconnect_attempt_ = 0U;
         pop_fallback_active_ = false;
@@ -787,13 +766,9 @@ class Application::Impl final {
 
         if (options_.command == Command::client && connection == client_connection_) {
             client_connection_ = k_HSteamNetConnection_Invalid;
-            if (tcp_server_) {
-                tcp_server_->stop();
-                tcp_server_.reset();
-            }
-            if (udp_forwarder_) {
-                udp_forwarder_->stop();
-                udp_forwarder_.reset();
+            if (client_listeners_) {
+                client_listeners_->stop();
+                client_listeners_.reset();
             }
             if (allow_client_reconnect && !stop_requested_) {
                 if (pop_fallback_active_) {
@@ -1142,11 +1117,8 @@ class Application::Impl final {
         if (status_http_server_) {
             status_http_server_->stop();
         }
-        if (tcp_server_) {
-            tcp_server_->stop();
-        }
-        if (udp_forwarder_) {
-            udp_forwarder_->stop();
+        if (client_listeners_) {
+            client_listeners_->stop();
         }
         for (auto& [connection, session] : sessions_) {
             static_cast<void>(connection);
@@ -1169,8 +1141,7 @@ class Application::Impl final {
         sessions_.clear();
         status_http_server_.reset();
         status_snapshot_.store({}, std::memory_order_release);
-        tcp_server_.reset();
-        udp_forwarder_.reset();
+        client_listeners_.reset();
         steam_transport_.reset();
         lobby_manager_.reset();
         steam_runtime_.reset();
@@ -1202,8 +1173,7 @@ class Application::Impl final {
     std::unique_ptr<LobbyManager> lobby_manager_;
     std::unique_ptr<SteamTransport> steam_transport_;
     std::unique_ptr<ConsoleSignalGuard> signal_guard_;
-    std::shared_ptr<TcpServer> tcp_server_;
-    std::shared_ptr<UdpForwarder> udp_forwarder_;
+    std::shared_ptr<ClientListeners> client_listeners_;
     std::shared_ptr<StatusHttpServer> status_http_server_;
     std::unordered_map<HSteamNetConnection, std::shared_ptr<TunnelSession>> sessions_;
     std::unordered_map<std::uint64_t, CachedNickname> nickname_cache_;
