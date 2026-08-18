@@ -8,11 +8,28 @@
 
 namespace steam_tunnel {
 
+/** @brief Network protocols exposed by one tunnel endpoint. */
+enum class ConnectionType : std::uint8_t {
+    tcp = 1,
+    udp = 2,
+    both = 3,
+};
+
+/** @brief Returns the canonical lowercase protocol name used in metadata. */
+[[nodiscard]] std::string_view connection_type_name(ConnectionType type) noexcept;
+
+/** @brief Returns true when the connection type enables TCP forwarding. */
+[[nodiscard]] bool supports_tcp(ConnectionType type) noexcept;
+
+/** @brief Returns true when the connection type enables UDP forwarding. */
+[[nodiscard]] bool supports_udp(ConnectionType type) noexcept;
+
 /** @brief Runtime settings loaded from config.json and CLI overrides. */
 struct AppConfig {
     std::uint32_t steam_app_id{480};
     std::string expected_project_id{"steam-network-lobby"};
     std::string lobby_type{"friends_only"};
+    ConnectionType connection_type{ConnectionType::tcp};
     std::string target_host{"127.0.0.1"};
     std::uint16_t target_port{25565};
     std::string client_bind_host{"127.0.0.1"};

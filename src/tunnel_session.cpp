@@ -17,7 +17,6 @@
 namespace steam_tunnel {
 namespace {
 
-constexpr std::uint8_t tcp_tunnel_type = 1;
 constexpr std::uint16_t handshake_rejected = 1;
 constexpr std::uint16_t backend_unavailable = 2;
 constexpr std::uint16_t close_normal = 0;
@@ -39,12 +38,13 @@ std::string portable_error_message(const std::string_view context, const std::er
 TunnelSession::TunnelSession(asio::io_context& io_context, TunnelSessionOptions options,
                              SendHandler send_handler, PendingBytesHandler pending_bytes_handler,
                              CloseTransportHandler close_transport_handler,
-                             StateHandler state_handler)
+                             StateHandler state_handler, ReadyHandler ready_handler)
     : io_context_{io_context}, strand_{asio::make_strand(io_context)}, options_{std::move(options)},
       send_handler_{std::move(send_handler)},
       pending_bytes_handler_{std::move(pending_bytes_handler)},
       close_transport_handler_{std::move(close_transport_handler)},
-      state_handler_{std::move(state_handler)}, handshake_timer_{strand_}, health_timer_{strand_},
+      state_handler_{std::move(state_handler)}, ready_handler_{std::move(ready_handler)},
+      handshake_timer_{strand_}, health_timer_{strand_},
       aggregation_timer_{strand_}, backpressure_timer_{strand_},
       last_incoming_activity_{std::chrono::steady_clock::now()},
       last_ping_sent_{last_incoming_activity_} {
@@ -55,10 +55,10 @@ TunnelSession::TunnelSession(asio::io_context& io_context, TunnelSessionOptions 
     if (options_.target_host.empty() || options_.target_port == 0U ||
         options_.handshake_timeout <= std::chrono::seconds::zero() ||
         options_.idle_timeout < options_.handshake_timeout ||
-        options_.queue_limit_bytes < TunnelProtocol::max_data_payload_size) {
+        options_.queue_limit_bytes < TunnelProtocol::max_tcp_data_payload_size) {
         throw std::invalid_argument("TunnelSession options are invalid");
     }
-    aggregate_buffer_.reserve(TunnelProtocol::max_data_payload_size);
+    aggregate_buffer_.reserve(TunnelProtocol::max_tcp_data_payload_size);
 }
 
 void TunnelSession::start() {
@@ -66,33 +66,44 @@ void TunnelSession::start() {
         throw std::logic_error("TunnelSession is already started");
     }
     const std::shared_ptr<TunnelSession> self = shared_from_this();
-    asio::post(strand_, [self] { self->start_health_check(); });
+    asio::post(strand_, [self] {
+        self->start_health_check();
+        if (self->options_.role == SessionRole::client) {
+            const SessionOpenRequest request{
+                .application_version = self->options_.application_version,
+                .connection_type = self->options_.connection_type,
+                .session_nonce = self->options_.session_nonce,
+            };
+            self->update_state(SessionState::handshaking, "Opening peer session");
+            if (self->send_frame(TunnelProtocol::make_session_open(request))) {
+                self->start_handshake_timeout();
+            }
+        }
+    });
 }
 
 bool TunnelSession::try_attach_client_socket(asio::ip::tcp::socket socket) {
-    if (options_.role != SessionRole::client) {
-        return false;
-    }
-    SessionState expected = SessionState::waiting;
-    if (!state_.compare_exchange_strong(expected, SessionState::handshaking)) {
+    if (options_.role != SessionRole::client || !supports_tcp(options_.connection_type) ||
+        !peer_ready_ || tcp_slot_claimed_.exchange(true)) {
         return false;
     }
 
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     asio::post(strand_, [self, socket = std::move(socket)]() mutable {
-        if (self->state_ != SessionState::handshaking) {
+        if (self->state_ == SessionState::stopped || !self->peer_ready_ ||
+            self->tcp_channel_id_ != 0U) {
             std::error_code ignored;
             socket.close(ignored);
+            self->tcp_slot_claimed_ = false;
             return;
         }
         self->tcp_socket_.emplace(std::move(socket));
-        self->update_state(SessionState::handshaking, "Local TCP client connected");
-        const HandshakeRequest request{
-            .application_version = self->options_.application_version,
-            .tunnel_type = tcp_tunnel_type,
-            .session_nonce = self->options_.session_nonce,
-        };
-        if (self->send_frame(TunnelProtocol::make_handshake_request(request))) {
+        self->tcp_channel_id_ = self->next_tcp_channel_id_++;
+        if (self->next_tcp_channel_id_ == 0U) {
+            self->next_tcp_channel_id_ = 1U;
+        }
+        self->update_observable_state("Opening target TCP connection");
+        if (self->send_frame(TunnelProtocol::make_tcp_open(self->tcp_channel_id_))) {
             self->start_handshake_timeout();
         }
     });
@@ -145,17 +156,23 @@ void TunnelSession::handle_wire_message(std::vector<std::byte> wire_message) {
 
 void TunnelSession::handle_frame(Frame frame) {
     switch (frame.type) {
-    case FrameType::handshake_request:
-        handle_handshake_request(frame);
+    case FrameType::session_open:
+        handle_session_open(frame);
         break;
-    case FrameType::handshake_response:
-        handle_handshake_response(frame);
+    case FrameType::session_open_response:
+        handle_session_open_response(frame);
         break;
-    case FrameType::data:
-        handle_data(std::move(frame));
+    case FrameType::tcp_open:
+        handle_tcp_open(frame);
         break;
-    case FrameType::close:
-        handle_close(frame);
+    case FrameType::tcp_open_response:
+        handle_tcp_open_response(frame);
+        break;
+    case FrameType::tcp_data:
+        handle_tcp_data(std::move(frame));
+        break;
+    case FrameType::tcp_close:
+        handle_tcp_close(frame);
         break;
     case FrameType::ping: {
         const std::uint64_t token = TunnelProtocol::parse_heartbeat(frame);
@@ -168,129 +185,165 @@ void TunnelSession::handle_frame(Frame frame) {
     case FrameType::error:
         handle_error(frame);
         break;
+    case FrameType::udp_datagram:
+        protocol_violation("UDP is not initialized");
+        break;
     default:
         protocol_violation("Unsupported frame type");
         break;
     }
 }
 
-void TunnelSession::handle_handshake_request(const Frame& frame) {
-    if (options_.role != SessionRole::host || state_ != SessionState::waiting) {
-        protocol_violation("Unexpected handshake request");
+void TunnelSession::handle_session_open(const Frame& frame) {
+    if (options_.role != SessionRole::host || peer_ready_) {
+        protocol_violation("Unexpected session open request");
         return;
     }
-
-    const HandshakeRequest request = TunnelProtocol::parse_handshake_request(frame);
+    const SessionOpenRequest request = TunnelProtocol::parse_session_open(frame);
     if (request.application_version != options_.application_version ||
-        request.tunnel_type != tcp_tunnel_type || request.session_nonce != options_.session_nonce) {
-        static_cast<void>(send_frame(TunnelProtocol::make_handshake_response(
-            0U, HandshakeResponse{.result_code = handshake_rejected,
-                                  .message = "Handshake identity or version mismatch"})));
+        request.connection_type != options_.connection_type ||
+        request.session_nonce != options_.session_nonce) {
+        static_cast<void>(send_frame(TunnelProtocol::make_result(
+            FrameType::session_open_response, 0U,
+            ResultMessage{.result_code = handshake_rejected,
+                          .message = "Session identity, version, or connection type mismatch"})));
         terminate("Rejected incompatible or unauthorized handshake", true);
         return;
     }
-
-    update_state(SessionState::handshaking, "Opening target TCP server connection");
-    begin_host_backend_connect();
-}
-
-void TunnelSession::handle_handshake_response(const Frame& frame) {
-    if (options_.role != SessionRole::client || state_ != SessionState::handshaking) {
-        protocol_violation("Unexpected handshake response");
+    peer_ready_ = true;
+    if (!send_frame(TunnelProtocol::make_result(
+            FrameType::session_open_response, 0U,
+            ResultMessage{.result_code = 0U, .message = {}}))) {
         return;
     }
+    update_observable_state("Peer session established");
+}
 
-    const HandshakeResponse response = TunnelProtocol::parse_handshake_response(frame);
+void TunnelSession::handle_session_open_response(const Frame& frame) {
+    if (options_.role != SessionRole::client || peer_ready_) {
+        protocol_violation("Unexpected session open response");
+        return;
+    }
+    const ResultMessage response = TunnelProtocol::parse_result(frame);
+    std::error_code ignored;
+    handshake_timer_.cancel(ignored);
+    if (response.result_code != 0U) {
+        terminate(response.message.empty() ? "Host rejected the peer session" : response.message,
+                  true);
+        return;
+    }
+    peer_ready_ = true;
+    update_observable_state("Peer session established");
+    if (ready_handler_) {
+        ready_handler_();
+    }
+}
+
+void TunnelSession::handle_tcp_open(const Frame& frame) {
+    if (options_.role != SessionRole::host || !peer_ready_ ||
+        !supports_tcp(options_.connection_type) || tcp_channel_id_ != 0U) {
+        protocol_violation("Unexpected TCP open request");
+        return;
+    }
+    tcp_channel_id_ = frame.channel_id;
+    tcp_slot_claimed_ = true;
+    update_observable_state("Opening target TCP server connection");
+    begin_host_backend_connect(frame.channel_id);
+}
+
+void TunnelSession::handle_tcp_open_response(const Frame& frame) {
+    if (options_.role != SessionRole::client || !peer_ready_ || tcp_active_ ||
+        frame.channel_id != tcp_channel_id_) {
+        protocol_violation("Unexpected TCP open response");
+        return;
+    }
+    const ResultMessage response = TunnelProtocol::parse_result(frame);
     std::error_code ignored;
     handshake_timer_.cancel(ignored);
     if (response.result_code != 0U) {
         close_stream(response.result_code,
-                     response.message.empty() ? "Host rejected the tunnel" : response.message,
+                     response.message.empty() ? "Host rejected the TCP channel" : response.message,
                      false);
         return;
     }
-
-    stream_id_ = frame.stream_id;
-    update_state(SessionState::active, "Tunnel handshake completed");
+    tcp_active_ = true;
+    update_observable_state("TCP channel established");
     begin_tcp_read();
 }
 
-void TunnelSession::handle_data(Frame frame) {
-    if (state_ != SessionState::active || frame.stream_id != stream_id_) {
-        protocol_violation("Data frame references an inactive stream");
+void TunnelSession::handle_tcp_data(Frame frame) {
+    if (!tcp_active_ || frame.channel_id != tcp_channel_id_) {
+        protocol_violation("TCP data references an inactive channel");
         return;
     }
     enqueue_tcp_write(std::move(frame.payload));
 }
 
-void TunnelSession::handle_close(const Frame& frame) {
-    const CloseMessage close = TunnelProtocol::parse_close(frame);
-    if (state_ != SessionState::active || frame.stream_id != stream_id_) {
-        protocol_violation("Close frame references an inactive stream");
+void TunnelSession::handle_tcp_close(const Frame& frame) {
+    const CloseMessage close = TunnelProtocol::parse_tcp_close(frame);
+    if (frame.channel_id != tcp_channel_id_ || tcp_channel_id_ == 0U) {
+        protocol_violation("TCP close references an inactive channel");
         return;
     }
-    close_stream(close.code, close.message.empty() ? "Remote stream closed" : close.message, false);
+    close_stream(close.code, close.message.empty() ? "Remote TCP channel closed" : close.message,
+                 false);
 }
 
 void TunnelSession::handle_error(const Frame& frame) {
     const ErrorMessage error = TunnelProtocol::parse_error(frame);
     const std::string reason = error.message.empty() ? "Remote protocol error" : error.message;
-    if (frame.stream_id == 0U) {
+    if (frame.channel_id == 0U) {
         terminate(reason, true);
         return;
     }
-    if (state_ == SessionState::active && frame.stream_id == stream_id_) {
+    if (frame.channel_id == tcp_channel_id_ && tcp_channel_id_ != 0U) {
         close_stream(error.code, reason, false);
         return;
     }
     protocol_violation("Error frame references an inactive stream");
 }
 
-void TunnelSession::begin_host_backend_connect() {
+void TunnelSession::begin_host_backend_connect(const std::uint32_t channel_id) {
     connector_ = std::make_shared<TcpConnector>(io_context_);
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     connector_->connect(
         options_.target_host, options_.target_port, options_.handshake_timeout,
-        [self](TcpConnectResult result) mutable {
-            asio::post(self->strand_, [self, result = std::move(result)]() mutable {
-                if (self->state_ != SessionState::handshaking) {
+        [self, channel_id](TcpConnectResult result) mutable {
+            asio::post(self->strand_, [self, channel_id, result = std::move(result)]() mutable {
+                if (self->state_ == SessionState::stopped ||
+                    self->tcp_channel_id_ != channel_id) {
                     return;
                 }
                 self->connector_.reset();
-                std::error_code ignored;
-                self->handshake_timer_.cancel(ignored);
                 if (result.error || !result.socket) {
                     const std::string message =
                         result.error
                             ? portable_error_message("Target TCP server unavailable", result.error)
                             : "Target TCP server connection returned no socket";
-                    static_cast<void>(self->send_frame(TunnelProtocol::make_handshake_response(
-                        0U, HandshakeResponse{
+                    static_cast<void>(self->send_frame(TunnelProtocol::make_result(
+                        FrameType::tcp_open_response, channel_id, ResultMessage{
                                 .result_code = backend_unavailable,
                                 .message = message,
                             })));
                     self->clear_stream_resources();
-                    self->update_state(SessionState::waiting, message);
+                    self->update_observable_state(message);
                     return;
                 }
-
                 self->tcp_socket_.emplace(std::move(*result.socket));
-                self->stream_id_ = self->next_stream_id_++;
-                if (self->next_stream_id_ == 0U) {
-                    self->next_stream_id_ = 1U;
-                }
-                if (!self->send_frame(TunnelProtocol::make_handshake_response(
-                        self->stream_id_, HandshakeResponse{.result_code = 0, .message = {}}))) {
+                self->tcp_active_ = true;
+                if (!self->send_frame(TunnelProtocol::make_result(
+                        FrameType::tcp_open_response, channel_id,
+                        ResultMessage{.result_code = 0U, .message = {}}))) {
                     return;
                 }
-                self->update_state(SessionState::active, "Target TCP server connected");
+                self->update_observable_state("Target TCP server connected");
                 self->begin_tcp_read();
             });
         });
 }
 
 void TunnelSession::begin_tcp_read() {
-    if (state_ != SessionState::active || !tcp_socket_ || read_in_progress_) {
+    if (!tcp_active_ || !tcp_socket_ || read_in_progress_) {
         return;
     }
 
@@ -338,7 +391,7 @@ void TunnelSession::schedule_backpressure_check() {
 
 void TunnelSession::on_tcp_read(const std::error_code& error, const std::size_t transferred) {
     read_in_progress_ = false;
-    if (state_ != SessionState::active) {
+    if (!tcp_active_) {
         return;
     }
     if (error) {
@@ -363,15 +416,15 @@ void TunnelSession::on_tcp_read(const std::error_code& error, const std::size_t 
 
 void TunnelSession::append_tcp_data(const std::span<const std::byte> data) {
     aggregate_buffer_.insert(aggregate_buffer_.end(), data.begin(), data.end());
-    while (aggregate_buffer_.size() >= TunnelProtocol::max_data_payload_size) {
+    while (aggregate_buffer_.size() >= TunnelProtocol::max_tcp_data_payload_size) {
         std::vector<std::byte> payload{
             aggregate_buffer_.begin(),
             aggregate_buffer_.begin() +
-                static_cast<std::ptrdiff_t>(TunnelProtocol::max_data_payload_size)};
+                static_cast<std::ptrdiff_t>(TunnelProtocol::max_tcp_data_payload_size)};
         aggregate_buffer_.erase(
             aggregate_buffer_.begin(),
             aggregate_buffer_.begin() +
-                static_cast<std::ptrdiff_t>(TunnelProtocol::max_data_payload_size));
+                static_cast<std::ptrdiff_t>(TunnelProtocol::max_tcp_data_payload_size));
         if (!send_data(std::move(payload))) {
             return;
         }
@@ -393,12 +446,12 @@ void TunnelSession::append_tcp_data(const std::span<const std::byte> data) {
 }
 
 void TunnelSession::flush_aggregate() {
-    if (aggregate_buffer_.empty() || state_ != SessionState::active) {
+    if (aggregate_buffer_.empty() || !tcp_active_) {
         return;
     }
     std::vector<std::byte> payload = std::move(aggregate_buffer_);
     aggregate_buffer_.clear();
-    aggregate_buffer_.reserve(TunnelProtocol::max_data_payload_size);
+    aggregate_buffer_.reserve(TunnelProtocol::max_tcp_data_payload_size);
     static_cast<void>(send_data(std::move(payload)));
 }
 
@@ -419,8 +472,7 @@ void TunnelSession::enqueue_tcp_write(std::vector<std::byte> data) {
 }
 
 void TunnelSession::begin_tcp_write() {
-    if (write_in_progress_ || tcp_write_queue_.empty() || !tcp_socket_ ||
-        state_ != SessionState::active) {
+    if (write_in_progress_ || tcp_write_queue_.empty() || !tcp_socket_ || !tcp_active_) {
         return;
     }
     write_in_progress_ = true;
@@ -435,7 +487,7 @@ void TunnelSession::begin_tcp_write() {
                     self->tcp_write_queue_bytes_ -= buffer->size();
                     self->tcp_write_queue_.pop_front();
                 }
-                if (self->state_ != SessionState::active) {
+                if (!self->tcp_active_) {
                     return;
                 }
                 if (error) {
@@ -452,8 +504,10 @@ void TunnelSession::start_handshake_timeout() {
     handshake_timer_.expires_after(options_.handshake_timeout);
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     handshake_timer_.async_wait(asio::bind_executor(strand_, [self](const std::error_code& error) {
-        if (!error && self->state_ == SessionState::handshaking) {
-            self->close_stream(close_io_error, "Tunnel handshake timed out", false);
+        if (!error && !self->peer_ready_) {
+            self->terminate("Peer session handshake timed out", true);
+        } else if (!error && self->tcp_channel_id_ != 0U && !self->tcp_active_) {
+            self->close_stream(close_io_error, "TCP channel open timed out", true);
         }
     }));
 }
@@ -506,7 +560,7 @@ bool TunnelSession::send_frame(const Frame& frame) {
 }
 
 bool TunnelSession::send_data(std::vector<std::byte> payload) {
-    if (state_ != SessionState::active || stream_id_ == 0U || payload.empty()) {
+    if (!tcp_active_ || tcp_channel_id_ == 0U || payload.empty()) {
         return false;
     }
     try {
@@ -522,8 +576,8 @@ bool TunnelSession::send_data(std::vector<std::byte> payload) {
     }
 
     return send_frame(Frame{
-        .type = FrameType::data,
-        .stream_id = stream_id_,
+        .type = FrameType::tcp_data,
+        .channel_id = tcp_channel_id_,
         .payload = std::move(payload),
     });
 }
@@ -538,13 +592,14 @@ void TunnelSession::protocol_violation(const std::string& reason) {
 
 void TunnelSession::close_stream(const std::uint16_t code, const std::string& reason,
                                  const bool notify_remote) {
-    if (notify_remote && stream_id_ != 0U && state_ == SessionState::active) {
+    if (notify_remote && tcp_channel_id_ != 0U) {
         static_cast<void>(send_frame(
-            TunnelProtocol::make_close(stream_id_, CloseMessage{.code = code, .message = reason})));
+            TunnelProtocol::make_tcp_close(tcp_channel_id_,
+                                           CloseMessage{.code = code, .message = reason})));
     }
     clear_stream_resources();
     if (state_ != SessionState::stopped) {
-        update_state(SessionState::waiting, reason);
+        update_observable_state(reason);
     }
 }
 
@@ -571,7 +626,9 @@ void TunnelSession::clear_stream_resources() {
     aggregate_buffer_.clear();
     tcp_write_queue_.clear();
     tcp_write_queue_bytes_ = 0U;
-    stream_id_ = 0U;
+    tcp_channel_id_ = 0U;
+    tcp_active_ = false;
+    tcp_slot_claimed_ = false;
 }
 
 void TunnelSession::terminate(const std::string& reason, const bool request_transport_close) {
@@ -591,6 +648,19 @@ void TunnelSession::update_state(const SessionState state, const std::string& re
     state_ = state;
     if (state_handler_) {
         state_handler_(state, reason);
+    }
+}
+
+void TunnelSession::update_observable_state(const std::string& reason) {
+    if (state_ == SessionState::stopped) {
+        return;
+    }
+    if (!peer_ready_ || (tcp_channel_id_ != 0U && !tcp_active_)) {
+        update_state(SessionState::handshaking, reason);
+    } else if (tcp_active_) {
+        update_state(SessionState::active, reason);
+    } else {
+        update_state(SessionState::waiting, reason);
     }
 }
 

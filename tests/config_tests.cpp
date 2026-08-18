@@ -92,10 +92,11 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     std::ostringstream before;
     before << before_input.rdbuf();
     const nlohmann::json document = nlohmann::json::parse(before.str());
-    REQUIRE(document.size() == 17U);
+    REQUIRE(document.size() == 18U);
     REQUIRE(document.contains("steam_app_id"));
     REQUIRE(document.contains("expected_project_id"));
     REQUIRE(document.contains("lobby_type"));
+    REQUIRE(document.at("connection_type") == "TCP");
     REQUIRE(document.contains("target_host"));
     REQUIRE(document.contains("target_port"));
     REQUIRE(document.contains("client_bind_host"));

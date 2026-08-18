@@ -41,9 +41,20 @@ make_socket_pair(asio::io_context& io_context) {
     return {std::move(client), std::move(server)};
 }
 
+void accept_client_peer(const std::shared_ptr<steam_tunnel::TunnelSession>& session,
+                        asio::io_context& io_context) {
+    io_context.run_for(std::chrono::milliseconds{10});
+    session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
+        steam_tunnel::TunnelProtocol::make_result(
+            steam_tunnel::FrameType::session_open_response, 0U,
+            steam_tunnel::ResultMessage{.result_code = 0U, .message = {}})));
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{10});
+}
+
 } // namespace
 
-TEST_CASE("Client session emits a validated handshake for a local TCP connection") {
+TEST_CASE("Client session emits a validated peer handshake before local TCP connection") {
     asio::io_context io_context;
     std::vector<std::vector<std::byte>> sent_messages;
     bool transport_closed = false;
@@ -55,18 +66,14 @@ TEST_CASE("Client session emits a validated handshake for a local TCP connection
         [] { return 0U; }, [&](int, std::string) { transport_closed = true; });
     session->start();
 
-    auto [local_socket, peer_socket] = make_socket_pair(io_context);
-    REQUIRE(session->try_attach_client_socket(std::move(local_socket)));
-    REQUIRE_FALSE(session->try_attach_client_socket(std::move(peer_socket)));
-
     io_context.run_for(std::chrono::milliseconds{20});
 
     REQUIRE_FALSE(sent_messages.empty());
     const steam_tunnel::Frame handshake =
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.front());
     constexpr steam_tunnel::SemanticVersion expected_version{0, 3, 0};
-    REQUIRE(handshake.type == steam_tunnel::FrameType::handshake_request);
-    REQUIRE(steam_tunnel::TunnelProtocol::parse_handshake_request(handshake).application_version ==
+    REQUIRE(handshake.type == steam_tunnel::FrameType::session_open);
+    REQUIRE(steam_tunnel::TunnelProtocol::parse_session_open(handshake).application_version ==
             expected_version);
     REQUIRE_FALSE(transport_closed);
 
@@ -89,13 +96,13 @@ TEST_CASE("Host session rejects a handshake with the wrong nonce") {
         [] { return 0U; }, [&](int, std::string) { transport_closed = true; });
     session->start();
 
-    steam_tunnel::HandshakeRequest request{
+    steam_tunnel::SessionOpenRequest request{
         .application_version = {0, 3, 0},
-        .tunnel_type = 1,
+        .connection_type = steam_tunnel::ConnectionType::tcp,
         .session_nonce = {},
     };
     const std::vector<std::byte> wire = steam_tunnel::TunnelProtocol::serialize(
-        steam_tunnel::TunnelProtocol::make_handshake_request(request));
+        steam_tunnel::TunnelProtocol::make_session_open(request));
     session->receive_wire_message(wire);
     io_context.run_for(std::chrono::milliseconds{20});
 
@@ -104,7 +111,7 @@ TEST_CASE("Host session rejects a handshake with the wrong nonce") {
     REQUIRE_FALSE(sent_messages.empty());
     const steam_tunnel::Frame response =
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.front());
-    REQUIRE(response.type == steam_tunnel::FrameType::handshake_response);
+    REQUIRE(response.type == steam_tunnel::FrameType::session_open_response);
 }
 
 TEST_CASE("Host session opens an independent target TCP server connection") {
@@ -132,24 +139,26 @@ TEST_CASE("Host session opens an independent target TCP server connection") {
         [] { return 0U; }, [](int, std::string) {});
     session->start();
 
-    const steam_tunnel::HandshakeRequest request{
+    const steam_tunnel::SessionOpenRequest request{
         .application_version = options.application_version,
-        .tunnel_type = 1,
+        .connection_type = steam_tunnel::ConnectionType::tcp,
         .session_nonce = options.session_nonce,
     };
     const std::vector<std::byte> wire = steam_tunnel::TunnelProtocol::serialize(
-        steam_tunnel::TunnelProtocol::make_handshake_request(request));
+        steam_tunnel::TunnelProtocol::make_session_open(request));
     session->receive_wire_message(wire);
+    session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
+        steam_tunnel::TunnelProtocol::make_tcp_open(1U)));
     io_context.run_for(std::chrono::milliseconds{100});
 
     REQUIRE(backend_connected);
     REQUIRE(session->state() == steam_tunnel::SessionState::active);
     REQUIRE_FALSE(sent_messages.empty());
     const steam_tunnel::Frame response =
-        steam_tunnel::TunnelProtocol::deserialize(sent_messages.front());
-    REQUIRE(response.type == steam_tunnel::FrameType::handshake_response);
-    REQUIRE(response.stream_id != 0U);
-    REQUIRE(steam_tunnel::TunnelProtocol::parse_handshake_response(response).result_code == 0U);
+        steam_tunnel::TunnelProtocol::deserialize(sent_messages.back());
+    REQUIRE(response.type == steam_tunnel::FrameType::tcp_open_response);
+    REQUIRE(response.channel_id == 1U);
+    REQUIRE(steam_tunnel::TunnelProtocol::parse_result(response).result_code == 0U);
 
     session->stop();
     io_context.restart();
@@ -176,21 +185,23 @@ TEST_CASE("Host session returns to waiting when target TCP server is unavailable
         [] { return 0U; }, [](int, std::string) {});
     session->start();
 
-    const steam_tunnel::HandshakeRequest request{
+    const steam_tunnel::SessionOpenRequest request{
         .application_version = options.application_version,
-        .tunnel_type = 1,
+        .connection_type = steam_tunnel::ConnectionType::tcp,
         .session_nonce = options.session_nonce,
     };
     session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
-        steam_tunnel::TunnelProtocol::make_handshake_request(request)));
+        steam_tunnel::TunnelProtocol::make_session_open(request)));
+    session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
+        steam_tunnel::TunnelProtocol::make_tcp_open(1U)));
     io_context.run_for(std::chrono::milliseconds{1200});
 
     REQUIRE(session->state() == steam_tunnel::SessionState::waiting);
     REQUIRE_FALSE(sent_messages.empty());
     const steam_tunnel::Frame response =
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.back());
-    REQUIRE(response.type == steam_tunnel::FrameType::handshake_response);
-    REQUIRE(steam_tunnel::TunnelProtocol::parse_handshake_response(response).result_code == 2U);
+    REQUIRE(response.type == steam_tunnel::FrameType::tcp_open_response);
+    REQUIRE(steam_tunnel::TunnelProtocol::parse_result(response).result_code == 2U);
 
     session->stop();
     io_context.restart();
@@ -231,15 +242,19 @@ TEST_CASE("Two Host sessions connect to target TCP server independently") {
     first->start();
     second->start();
 
-    const steam_tunnel::HandshakeRequest request{
+    const steam_tunnel::SessionOpenRequest request{
         .application_version = first_options.application_version,
-        .tunnel_type = 1,
+        .connection_type = steam_tunnel::ConnectionType::tcp,
         .session_nonce = first_options.session_nonce,
     };
     const std::vector<std::byte> handshake = steam_tunnel::TunnelProtocol::serialize(
-        steam_tunnel::TunnelProtocol::make_handshake_request(request));
+        steam_tunnel::TunnelProtocol::make_session_open(request));
     first->receive_wire_message(handshake);
     second->receive_wire_message(handshake);
+    first->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
+        steam_tunnel::TunnelProtocol::make_tcp_open(1U)));
+    second->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
+        steam_tunnel::TunnelProtocol::make_tcp_open(1U)));
     io_context.run_for(std::chrono::milliseconds{100});
 
     REQUIRE(backend_sockets.size() == 2U);
@@ -262,15 +277,17 @@ TEST_CASE("Active client session forwards bytes in both directions") {
         },
         [] { return 0U; }, [](int, std::string) {});
     session->start();
+    accept_client_peer(session, io_context);
 
     auto [local_socket, target_socket] = make_socket_pair(io_context);
     REQUIRE(session->try_attach_client_socket(std::move(local_socket)));
     io_context.run_for(std::chrono::milliseconds{10});
 
-    constexpr std::uint32_t stream_id = 42U;
+    constexpr std::uint32_t stream_id = 1U;
     const std::vector<std::byte> response = steam_tunnel::TunnelProtocol::serialize(
-        steam_tunnel::TunnelProtocol::make_handshake_response(
-            stream_id, steam_tunnel::HandshakeResponse{.result_code = 0, .message = {}}));
+        steam_tunnel::TunnelProtocol::make_result(
+            steam_tunnel::FrameType::tcp_open_response, stream_id,
+            steam_tunnel::ResultMessage{.result_code = 0U, .message = {}}));
     session->receive_wire_message(response);
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{10});
@@ -286,15 +303,15 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     const steam_tunnel::Frame outbound_frame =
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.back());
     const std::vector<std::byte> expected_outbound{outbound.begin(), outbound.end()};
-    REQUIRE(outbound_frame.type == steam_tunnel::FrameType::data);
-    REQUIRE(outbound_frame.stream_id == stream_id);
+    REQUIRE(outbound_frame.type == steam_tunnel::FrameType::tcp_data);
+    REQUIRE(outbound_frame.channel_id == stream_id);
     REQUIRE(outbound_frame.payload == expected_outbound);
 
     const std::vector<std::byte> inbound_payload{std::byte{0x10}, std::byte{0x20}, std::byte{0x30}};
     const std::vector<std::byte> inbound_wire =
         steam_tunnel::TunnelProtocol::serialize(steam_tunnel::Frame{
-            .type = steam_tunnel::FrameType::data,
-            .stream_id = stream_id,
+            .type = steam_tunnel::FrameType::tcp_data,
+            .channel_id = stream_id,
             .payload = inbound_payload,
         });
     session->receive_wire_message(inbound_wire);
@@ -324,20 +341,22 @@ TEST_CASE("Client session accepts a new local stream after the previous stream c
         },
         [] { return 0U; }, [](int, std::string) {});
     session->start();
+    accept_client_peer(session, io_context);
 
     auto [first_local, first_target] = make_socket_pair(io_context);
     REQUIRE(session->try_attach_client_socket(std::move(first_local)));
     io_context.run_for(std::chrono::milliseconds{10});
-    constexpr std::uint32_t first_stream = 41U;
+    constexpr std::uint32_t first_stream = 1U;
     session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
-        steam_tunnel::TunnelProtocol::make_handshake_response(
-            first_stream, steam_tunnel::HandshakeResponse{.result_code = 0, .message = {}})));
+        steam_tunnel::TunnelProtocol::make_result(
+            steam_tunnel::FrameType::tcp_open_response, first_stream,
+            steam_tunnel::ResultMessage{.result_code = 0U, .message = {}})));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{10});
     REQUIRE(session->state() == steam_tunnel::SessionState::active);
 
     session->receive_wire_message(
-        steam_tunnel::TunnelProtocol::serialize(steam_tunnel::TunnelProtocol::make_close(
+        steam_tunnel::TunnelProtocol::serialize(steam_tunnel::TunnelProtocol::make_tcp_close(
             first_stream, steam_tunnel::CloseMessage{.code = 0, .message = "finished"})));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{10});
@@ -347,10 +366,11 @@ TEST_CASE("Client session accepts a new local stream after the previous stream c
     REQUIRE(session->try_attach_client_socket(std::move(second_local)));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{10});
-    constexpr std::uint32_t second_stream = 42U;
+    constexpr std::uint32_t second_stream = 2U;
     session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
-        steam_tunnel::TunnelProtocol::make_handshake_response(
-            second_stream, steam_tunnel::HandshakeResponse{.result_code = 0, .message = {}})));
+        steam_tunnel::TunnelProtocol::make_result(
+            steam_tunnel::FrameType::tcp_open_response, second_stream,
+            steam_tunnel::ResultMessage{.result_code = 0U, .message = {}})));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{10});
 
@@ -367,7 +387,7 @@ TEST_CASE("Client session accepts a new local stream after the previous stream c
 TEST_CASE("Steam send queue overflow closes only the active client stream") {
     asio::io_context io_context;
     steam_tunnel::TunnelSessionOptions options = client_options();
-    options.queue_limit_bytes = steam_tunnel::TunnelProtocol::max_data_payload_size;
+    options.queue_limit_bytes = steam_tunnel::TunnelProtocol::max_tcp_data_payload_size;
     std::vector<std::vector<std::byte>> sent_messages;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, options,
@@ -376,13 +396,15 @@ TEST_CASE("Steam send queue overflow closes only the active client stream") {
         },
         [&] { return options.queue_limit_bytes; }, [](int, std::string) {});
     session->start();
+    accept_client_peer(session, io_context);
 
     auto [local_socket, target_socket] = make_socket_pair(io_context);
     REQUIRE(session->try_attach_client_socket(std::move(local_socket)));
     io_context.run_for(std::chrono::milliseconds{10});
     session->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
-        steam_tunnel::TunnelProtocol::make_handshake_response(
-            7U, steam_tunnel::HandshakeResponse{.result_code = 0, .message = {}})));
+        steam_tunnel::TunnelProtocol::make_result(
+            steam_tunnel::FrameType::tcp_open_response, 1U,
+            steam_tunnel::ResultMessage{.result_code = 0U, .message = {}})));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{20});
 
@@ -390,8 +412,8 @@ TEST_CASE("Steam send queue overflow closes only the active client stream") {
     REQUIRE(sent_messages.size() >= 2U);
     const steam_tunnel::Frame close =
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.back());
-    REQUIRE(close.type == steam_tunnel::FrameType::close);
-    REQUIRE(steam_tunnel::TunnelProtocol::parse_close(close).code == 2U);
+    REQUIRE(close.type == steam_tunnel::FrameType::tcp_close);
+    REQUIRE(steam_tunnel::TunnelProtocol::parse_tcp_close(close).code == 2U);
     static_cast<void>(target_socket);
 
     session->stop();
@@ -450,6 +472,7 @@ TEST_CASE("Client and Host sessions bridge a local TCP echo through a test trans
         [] { return 0U; }, [](int, std::string) {});
     host->start();
     client->start();
+    io_context.run_for(std::chrono::milliseconds{20});
 
     auto [local_socket, local_client] = make_socket_pair(io_context);
     REQUIRE(client->try_attach_client_socket(std::move(local_socket)));

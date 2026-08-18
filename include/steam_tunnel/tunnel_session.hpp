@@ -42,6 +42,7 @@ struct TunnelSessionOptions {
     SessionRole role{};
     std::uint64_t remote_steam_id{};
     SemanticVersion application_version{0, 3, 0};
+    ConnectionType connection_type{ConnectionType::tcp};
     std::array<std::uint8_t, 16> session_nonce{};
     std::string target_host{"127.0.0.1"};
     std::uint16_t target_port{25565};
@@ -63,6 +64,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     using PendingBytesHandler = std::function<std::size_t()>;
     using CloseTransportHandler = std::function<void(int, std::string)>;
     using StateHandler = std::function<void(SessionState, const std::string&)>;
+    using ReadyHandler = std::function<void()>;
 
     /**
      * @brief Constructs an inactive session with non-owning transport callbacks.
@@ -70,7 +72,8 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
      */
     TunnelSession(asio::io_context& io_context, TunnelSessionOptions options,
                   SendHandler send_handler, PendingBytesHandler pending_bytes_handler,
-                  CloseTransportHandler close_transport_handler, StateHandler state_handler = {});
+                  CloseTransportHandler close_transport_handler, StateHandler state_handler = {},
+                  ReadyHandler ready_handler = {});
 
     /** @brief Starts connection-level heartbeat and idle detection. */
     void start();
@@ -102,13 +105,15 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   private:
     void handle_wire_message(std::vector<std::byte> wire_message);
     void handle_frame(Frame frame);
-    void handle_handshake_request(const Frame& frame);
-    void handle_handshake_response(const Frame& frame);
-    void handle_data(Frame frame);
-    void handle_close(const Frame& frame);
+    void handle_session_open(const Frame& frame);
+    void handle_session_open_response(const Frame& frame);
+    void handle_tcp_open(const Frame& frame);
+    void handle_tcp_open_response(const Frame& frame);
+    void handle_tcp_data(Frame frame);
+    void handle_tcp_close(const Frame& frame);
     void handle_error(const Frame& frame);
 
-    void begin_host_backend_connect();
+    void begin_host_backend_connect(std::uint32_t channel_id);
     void begin_tcp_read();
     void schedule_backpressure_check();
     void on_tcp_read(const std::error_code& error, std::size_t transferred);
@@ -127,6 +132,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void clear_stream_resources();
     void terminate(const std::string& reason, bool request_transport_close);
     void update_state(SessionState state, const std::string& reason);
+    void update_observable_state(const std::string& reason);
 
     asio::io_context& io_context_;
     asio::strand<asio::io_context::executor_type> strand_;
@@ -135,6 +141,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     PendingBytesHandler pending_bytes_handler_;
     CloseTransportHandler close_transport_handler_;
     StateHandler state_handler_;
+    ReadyHandler ready_handler_;
 
     std::optional<asio::ip::tcp::socket> tcp_socket_;
     std::shared_ptr<TcpConnector> connector_;
@@ -143,18 +150,21 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     asio::steady_timer aggregation_timer_;
     asio::steady_timer backpressure_timer_;
 
-    std::array<std::byte, TunnelProtocol::max_data_payload_size> read_buffer_{};
+    std::array<std::byte, TunnelProtocol::max_tcp_data_payload_size> read_buffer_{};
     std::vector<std::byte> aggregate_buffer_;
     std::deque<std::shared_ptr<std::vector<std::byte>>> tcp_write_queue_;
     std::size_t tcp_write_queue_bytes_{};
-    std::uint32_t stream_id_{};
-    std::uint32_t next_stream_id_{1};
+    std::uint32_t tcp_channel_id_{};
+    std::uint32_t next_tcp_channel_id_{1};
     std::uint64_t next_ping_token_{1};
     bool read_in_progress_{};
     bool read_paused_{};
     bool write_in_progress_{};
     bool aggregation_timer_active_{};
+    std::atomic_bool peer_ready_{};
+    bool tcp_active_{};
     std::atomic_bool started_{};
+    std::atomic_bool tcp_slot_claimed_{};
     std::atomic<SessionState> state_{SessionState::waiting};
     std::chrono::steady_clock::time_point last_incoming_activity_;
     std::chrono::steady_clock::time_point last_ping_sent_;

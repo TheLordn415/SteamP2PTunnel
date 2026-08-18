@@ -16,10 +16,11 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::array<std::string_view, 16> allowed_keys{
+constexpr std::array<std::string_view, 17> allowed_keys{
     "steam_app_id",
     "expected_project_id",
     "lobby_type",
+    "connection_type",
     "target_host",
     "target_port",
     "client_bind_host",
@@ -112,6 +113,7 @@ Json default_config_json() {
         {"steam_app_id", config.steam_app_id},
         {"expected_project_id", config.expected_project_id},
         {"lobby_type", config.lobby_type},
+        {"connection_type", "TCP"},
         {"target_host", config.target_host},
         {"target_port", config.target_port},
         {"client_bind_host", config.client_bind_host},
@@ -129,7 +131,41 @@ Json default_config_json() {
     };
 }
 
+ConnectionType read_connection_type(const Json& object) {
+    const std::string value = read_string(object, "connection_type", "TCP");
+    if (value == "TCP") {
+        return ConnectionType::tcp;
+    }
+    if (value == "UDP") {
+        return ConnectionType::udp;
+    }
+    if (value == "BOTH") {
+        return ConnectionType::both;
+    }
+    throw ConfigError("connection_type must be TCP, UDP, or BOTH");
+}
+
 } // namespace
+
+std::string_view connection_type_name(const ConnectionType type) noexcept {
+    switch (type) {
+    case ConnectionType::tcp:
+        return "tcp";
+    case ConnectionType::udp:
+        return "udp";
+    case ConnectionType::both:
+        return "both";
+    }
+    return "unknown";
+}
+
+bool supports_tcp(const ConnectionType type) noexcept {
+    return type == ConnectionType::tcp || type == ConnectionType::both;
+}
+
+bool supports_udp(const ConnectionType type) noexcept {
+    return type == ConnectionType::udp || type == ConnectionType::both;
+}
 
 AppConfig parse_config(const std::string_view text) {
     Json object;
@@ -153,6 +189,7 @@ AppConfig parse_config(const std::string_view text) {
     config.expected_project_id =
         read_string(object, "expected_project_id", std::move(config.expected_project_id));
     config.lobby_type = read_string(object, "lobby_type", std::move(config.lobby_type));
+    config.connection_type = read_connection_type(object);
     config.target_host = read_string(object, "target_host", std::move(config.target_host));
     config.target_port = read_unsigned(object, "target_port", config.target_port);
     config.client_bind_host =
@@ -256,7 +293,7 @@ void validate_config(const AppConfig& config) {
     if (config.idle_timeout_seconds < config.handshake_timeout_seconds) {
         throw ConfigError("idle_timeout_seconds must not be shorter than the handshake timeout");
     }
-    if (config.send_queue_limit_bytes < TunnelProtocol::max_data_payload_size) {
+    if (config.send_queue_limit_bytes < TunnelProtocol::max_tcp_data_payload_size) {
         throw ConfigError("send_queue_limit_bytes must hold at least one maximum data frame");
     }
     if (config.status_page_port == 0U) {

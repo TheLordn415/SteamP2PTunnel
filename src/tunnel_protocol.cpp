@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace steam_tunnel {
 namespace {
@@ -57,13 +58,13 @@ bool valid_utf8(const std::string& text) {
             continue;
         }
         if ((first & 0xE0U) == 0xC0U) {
-            continuation_count = 1;
+            continuation_count = 1U;
             code_point = first & 0x1FU;
         } else if ((first & 0xF0U) == 0xE0U) {
-            continuation_count = 2;
+            continuation_count = 2U;
             code_point = first & 0x0FU;
         } else if ((first & 0xF8U) == 0xF0U) {
-            continuation_count = 3;
+            continuation_count = 3U;
             code_point = first & 0x07U;
         } else {
             return false;
@@ -71,16 +72,16 @@ bool valid_utf8(const std::string& text) {
         if (index + continuation_count >= text.size()) {
             return false;
         }
-        for (std::size_t continuation = 1; continuation <= continuation_count; ++continuation) {
+        for (std::size_t continuation = 1U; continuation <= continuation_count; ++continuation) {
             const auto next = static_cast<unsigned char>(text[index + continuation]);
             if ((next & 0xC0U) != 0x80U) {
                 return false;
             }
             code_point = (code_point << 6U) | (next & 0x3FU);
         }
-        if ((continuation_count == 1 && code_point < 0x80U) ||
-            (continuation_count == 2 && code_point < 0x800U) ||
-            (continuation_count == 3 && code_point < 0x10000U) || code_point > 0x10FFFFU ||
+        if ((continuation_count == 1U && code_point < 0x80U) ||
+            (continuation_count == 2U && code_point < 0x800U) ||
+            (continuation_count == 3U && code_point < 0x10000U) || code_point > 0x10FFFFU ||
             (code_point >= 0xD800U && code_point <= 0xDFFFU)) {
             return false;
         }
@@ -97,7 +98,6 @@ Bytes encode_text_message(const std::uint16_t code, const std::string& message) 
     if (!valid_utf8(message)) {
         throw ProtocolError("Protocol message is not valid UTF-8");
     }
-
     Bytes payload;
     payload.reserve(4U + message.size());
     append_u16(payload, code);
@@ -118,7 +118,6 @@ std::pair<std::uint16_t, std::string> decode_text_message(const Frame& frame) {
     if (size > TunnelProtocol::max_message_size || frame.payload.size() != 4U + size) {
         throw ProtocolError("Text message length is invalid");
     }
-
     std::string message;
     message.reserve(size);
     for (std::size_t index = 0; index < size; ++index) {
@@ -132,23 +131,27 @@ std::pair<std::uint16_t, std::string> decode_text_message(const Frame& frame) {
 
 FrameType decode_type(const std::byte raw) {
     const auto value = std::to_integer<std::uint8_t>(raw);
-    if (value < static_cast<std::uint8_t>(FrameType::handshake_request) ||
-        value > static_cast<std::uint8_t>(FrameType::error)) {
+    if (value < static_cast<std::uint8_t>(FrameType::session_open) ||
+        value > static_cast<std::uint8_t>(FrameType::udp_datagram)) {
         throw ProtocolError("Unknown frame type");
     }
     return static_cast<FrameType>(value);
+}
+
+bool valid_connection_type(const ConnectionType type) {
+    return type == ConnectionType::tcp || type == ConnectionType::udp ||
+           type == ConnectionType::both;
 }
 
 } // namespace
 
 std::vector<std::byte> TunnelProtocol::serialize(const Frame& frame) {
     validate(frame);
-
     Bytes output;
     output.reserve(header_size + frame.payload.size());
     output.push_back(static_cast<std::byte>(version));
     output.push_back(static_cast<std::byte>(frame.type));
-    append_u32(output, frame.stream_id);
+    append_u32(output, frame.channel_id);
     append_u32(output, static_cast<std::uint32_t>(frame.payload.size()));
     output.insert(output.end(), frame.payload.begin(), frame.payload.end());
     return output;
@@ -161,91 +164,103 @@ Frame TunnelProtocol::deserialize(const std::span<const std::byte> bytes) {
     if (std::to_integer<std::uint8_t>(bytes[0]) != version) {
         throw ProtocolError("Unsupported protocol version");
     }
-
     const std::uint32_t payload_size = read_u32(bytes, 6U);
-    if (payload_size > max_incoming_payload_size) {
-        throw ProtocolError("Incoming payload exceeds the hard limit");
+    if (payload_size > max_incoming_payload_size || bytes.size() != header_size + payload_size) {
+        throw ProtocolError("Frame size or payload limit is invalid");
     }
-    if (bytes.size() != header_size + payload_size) {
-        throw ProtocolError("Frame size does not match its header");
-    }
-
     Frame frame{
         .type = decode_type(bytes[1]),
-        .stream_id = read_u32(bytes, 2U),
+        .channel_id = read_u32(bytes, 2U),
         .payload = Bytes{bytes.begin() + static_cast<std::ptrdiff_t>(header_size), bytes.end()},
     };
     validate(frame);
     return frame;
 }
 
-Frame TunnelProtocol::make_handshake_request(const HandshakeRequest& request) {
+Frame TunnelProtocol::make_session_open(const SessionOpenRequest& request) {
+    if (!valid_connection_type(request.connection_type)) {
+        throw ProtocolError("Invalid connection type");
+    }
     Bytes payload;
     payload.reserve(23U);
     append_u16(payload, request.application_version.major);
     append_u16(payload, request.application_version.minor);
     append_u16(payload, request.application_version.patch);
-    payload.push_back(static_cast<std::byte>(request.tunnel_type));
+    payload.push_back(static_cast<std::byte>(request.connection_type));
     for (const std::uint8_t value : request.session_nonce) {
         payload.push_back(static_cast<std::byte>(value));
     }
-    return Frame{
-        .type = FrameType::handshake_request, .stream_id = 0, .payload = std::move(payload)};
+    return {.type = FrameType::session_open, .channel_id = 0U, .payload = std::move(payload)};
 }
 
-HandshakeRequest TunnelProtocol::parse_handshake_request(const Frame& frame) {
-    if (frame.type != FrameType::handshake_request || frame.stream_id != 0 ||
+SessionOpenRequest TunnelProtocol::parse_session_open(const Frame& frame) {
+    if (frame.type != FrameType::session_open || frame.channel_id != 0U ||
         frame.payload.size() != 23U) {
-        throw ProtocolError("Invalid handshake request");
+        throw ProtocolError("Invalid session open request");
     }
     const std::span<const std::byte> payload{frame.payload};
-    HandshakeRequest request{
+    SessionOpenRequest request{
         .application_version = {read_u16(payload, 0U), read_u16(payload, 2U),
                                 read_u16(payload, 4U)},
-        .tunnel_type = std::to_integer<std::uint8_t>(payload[6]),
+        .connection_type = static_cast<ConnectionType>(std::to_integer<std::uint8_t>(payload[6U])),
     };
+    if (!valid_connection_type(request.connection_type)) {
+        throw ProtocolError("Invalid session connection type");
+    }
     std::transform(payload.begin() + 7, payload.end(), request.session_nonce.begin(),
                    [](const std::byte value) { return std::to_integer<std::uint8_t>(value); });
     return request;
 }
 
-Frame TunnelProtocol::make_handshake_response(const std::uint32_t stream_id,
-                                              const HandshakeResponse& response) {
-    if ((response.result_code == 0U) != (stream_id != 0U)) {
-        throw ProtocolError("Handshake result and stream ID are inconsistent");
+Frame TunnelProtocol::make_result(const FrameType type, const std::uint32_t channel_id,
+                                  const ResultMessage& result) {
+    if (type == FrameType::session_open_response) {
+        if (channel_id != 0U) {
+            throw ProtocolError("Session response requires channel ID zero");
+        }
+    } else if (type == FrameType::tcp_open_response) {
+        if (channel_id == 0U) {
+            throw ProtocolError("TCP response requires a channel ID");
+        }
+    } else {
+        throw ProtocolError("Invalid result frame type");
     }
-    return Frame{
-        .type = FrameType::handshake_response,
-        .stream_id = stream_id,
-        .payload = encode_text_message(response.result_code, response.message),
-    };
+    return {.type = type,
+            .channel_id = channel_id,
+            .payload = encode_text_message(result.result_code, result.message)};
 }
 
-HandshakeResponse TunnelProtocol::parse_handshake_response(const Frame& frame) {
-    if (frame.type != FrameType::handshake_response) {
-        throw ProtocolError("Expected a handshake response");
+ResultMessage TunnelProtocol::parse_result(const Frame& frame) {
+    if ((frame.type == FrameType::session_open_response && frame.channel_id != 0U) ||
+        (frame.type == FrameType::tcp_open_response && frame.channel_id == 0U) ||
+        (frame.type != FrameType::session_open_response &&
+         frame.type != FrameType::tcp_open_response)) {
+        throw ProtocolError("Invalid result frame");
     }
     auto [code, message] = decode_text_message(frame);
-    if ((code == 0U) != (frame.stream_id != 0U)) {
-        throw ProtocolError("Handshake result and stream ID are inconsistent");
-    }
     return {.result_code = code, .message = std::move(message)};
 }
 
-Frame TunnelProtocol::make_close(const std::uint32_t stream_id, const CloseMessage& message) {
-    if (stream_id == 0U) {
-        throw ProtocolError("Close requires a nonzero stream ID");
+Frame TunnelProtocol::make_tcp_open(const std::uint32_t channel_id) {
+    if (channel_id == 0U) {
+        throw ProtocolError("TCP open requires a channel ID");
     }
-    return Frame{
-        .type = FrameType::close,
-        .stream_id = stream_id,
-        .payload = encode_text_message(message.code, message.message),
-    };
+    return {.type = FrameType::tcp_open, .channel_id = channel_id, .payload = {}};
 }
 
-CloseMessage TunnelProtocol::parse_close(const Frame& frame) {
-    if (frame.type != FrameType::close || frame.stream_id == 0U) {
-        throw ProtocolError("Expected a stream close frame");
+Frame TunnelProtocol::make_tcp_close(const std::uint32_t channel_id,
+                                     const CloseMessage& message) {
+    if (channel_id == 0U) {
+        throw ProtocolError("TCP close requires a channel ID");
+    }
+    return {.type = FrameType::tcp_close,
+            .channel_id = channel_id,
+            .payload = encode_text_message(message.code, message.message)};
+}
+
+CloseMessage TunnelProtocol::parse_tcp_close(const Frame& frame) {
+    if (frame.type != FrameType::tcp_close || frame.channel_id == 0U) {
+        throw ProtocolError("Expected a TCP close frame");
     }
     auto [code, message] = decode_text_message(frame);
     return {.code = code, .message = std::move(message)};
@@ -258,23 +273,21 @@ Frame TunnelProtocol::make_heartbeat(const FrameType type, const std::uint64_t t
     Bytes payload;
     payload.reserve(8U);
     append_u64(payload, token);
-    return Frame{.type = type, .stream_id = 0, .payload = std::move(payload)};
+    return {.type = type, .channel_id = 0U, .payload = std::move(payload)};
 }
 
 std::uint64_t TunnelProtocol::parse_heartbeat(const Frame& frame) {
-    if ((frame.type != FrameType::ping && frame.type != FrameType::pong) || frame.stream_id != 0U ||
-        frame.payload.size() != 8U) {
+    if ((frame.type != FrameType::ping && frame.type != FrameType::pong) ||
+        frame.channel_id != 0U || frame.payload.size() != 8U) {
         throw ProtocolError("Invalid heartbeat frame");
     }
     return read_u64(frame.payload, 0U);
 }
 
-Frame TunnelProtocol::make_error(const std::uint32_t stream_id, const ErrorMessage& message) {
-    return Frame{
-        .type = FrameType::error,
-        .stream_id = stream_id,
-        .payload = encode_text_message(message.code, message.message),
-    };
+Frame TunnelProtocol::make_error(const std::uint32_t channel_id, const ErrorMessage& message) {
+    return {.type = FrameType::error,
+            .channel_id = channel_id,
+            .payload = encode_text_message(message.code, message.message)};
 }
 
 ErrorMessage TunnelProtocol::parse_error(const Frame& frame) {
@@ -290,20 +303,32 @@ void TunnelProtocol::validate(const Frame& frame) {
         throw ProtocolError("Payload exceeds the hard limit");
     }
     switch (frame.type) {
-    case FrameType::handshake_request:
-        static_cast<void>(parse_handshake_request(frame));
+    case FrameType::session_open:
+        static_cast<void>(parse_session_open(frame));
         break;
-    case FrameType::handshake_response:
-        static_cast<void>(parse_handshake_response(frame));
+    case FrameType::session_open_response:
+    case FrameType::tcp_open_response:
+        static_cast<void>(parse_result(frame));
         break;
-    case FrameType::data:
-        if (frame.stream_id == 0U || frame.payload.empty() ||
-            frame.payload.size() > max_data_payload_size) {
-            throw ProtocolError("Invalid data frame");
+    case FrameType::tcp_open:
+        if (frame.channel_id == 0U || !frame.payload.empty()) {
+            throw ProtocolError("Invalid TCP open frame");
         }
         break;
-    case FrameType::close:
-        static_cast<void>(parse_close(frame));
+    case FrameType::tcp_data:
+        if (frame.channel_id == 0U || frame.payload.empty() ||
+            frame.payload.size() > max_tcp_data_payload_size) {
+            throw ProtocolError("Invalid TCP data frame");
+        }
+        break;
+    case FrameType::tcp_close:
+        static_cast<void>(parse_tcp_close(frame));
+        break;
+    case FrameType::udp_datagram:
+        if (frame.channel_id != udp_channel_id ||
+            frame.payload.size() > max_udp_datagram_payload_size) {
+            throw ProtocolError("Invalid UDP datagram frame");
+        }
         break;
     case FrameType::ping:
     case FrameType::pong:

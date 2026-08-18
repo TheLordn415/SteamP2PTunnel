@@ -343,7 +343,7 @@ class Application::Impl final {
         StatusSnapshot snapshot{
             .application_version = std::string{application_version},
             .mode = options_.command == Command::host ? "host" : "client",
-            .tunnel_type = "tcp",
+            .tunnel_type = std::string{connection_type_name(config_.connection_type)},
             .lobby_id = lobby_id,
             .session_status = current_session_status(lobby_id),
             .local_steam_id = local_steam_id,
@@ -434,7 +434,7 @@ class Application::Impl final {
             .project_id = config_.expected_project_id,
             .protocol_version = std::to_string(TunnelProtocol::version),
             .application_version = std::string{application_version},
-            .tunnel_type = "tcp",
+            .tunnel_type = std::string{connection_type_name(config_.connection_type)},
             .host_steam_id = steam_runtime_->current_user_id(),
             .session_status = "waiting",
             .session_nonce = encode_session_nonce(session_nonce_),
@@ -513,7 +513,7 @@ class Application::Impl final {
                         .project_id = config_.expected_project_id,
                         .protocol_version = std::to_string(TunnelProtocol::version),
                         .application_version = std::string{application_version},
-                        .tunnel_type = "tcp",
+                        .tunnel_type = std::string{connection_type_name(config_.connection_type)},
                         .host_steam_id = lobby_manager_->owner_id(),
                         .session_status = {},
                         .session_nonce = {},
@@ -619,6 +619,7 @@ class Application::Impl final {
                     application_version_minor,
                     application_version_patch,
                 },
+            .connection_type = config_.connection_type,
             .session_nonce = session_nonce_,
             .target_host = config_.target_host,
             .target_port = config_.target_port,
@@ -648,8 +649,13 @@ class Application::Impl final {
             },
             [remote_label](const SessionState state, const std::string& reason) {
                 spdlog::info("Session {} state {}: {}", remote_label, state_name(state), reason);
-            });
-        session->start();
+            },
+            role == SessionRole::client
+                ? TunnelSession::ReadyHandler{[this, connection] {
+                      std::scoped_lock lock{pending_ready_mutex_};
+                      pending_client_ready_.push_back(connection);
+                  }}
+                : TunnelSession::ReadyHandler{});
         return session;
     }
 
@@ -664,7 +670,10 @@ class Application::Impl final {
                                                "Client is no longer authorized or Host is full");
             return;
         }
-        sessions_.emplace(connection, make_session(SessionRole::host, connection, remote_steam_id));
+        const std::shared_ptr<TunnelSession> session =
+            make_session(SessionRole::host, connection, remote_steam_id);
+        sessions_.emplace(connection, session);
+        session->start();
         spdlog::info("Created Host TunnelSession for Steam user {}",
                      steam_runtime_->user_label(remote_steam_id));
     }
@@ -677,7 +686,15 @@ class Application::Impl final {
         const std::shared_ptr<TunnelSession> session =
             make_session(SessionRole::client, connection, remote_steam_id);
         sessions_.emplace(connection, session);
+        session->start();
+    }
 
+    void start_client_listeners(const HSteamNetConnection connection) {
+        const auto iterator = sessions_.find(connection);
+        if (iterator == sessions_.end() || tcp_server_) {
+            return;
+        }
+        const std::shared_ptr<TunnelSession> session = iterator->second;
         tcp_server_ = std::make_shared<TcpServer>(io_context_);
         const std::weak_ptr<TunnelSession> weak_session = session;
         const std::uint16_t selected_port = tcp_server_->start(
@@ -944,6 +961,21 @@ class Application::Impl final {
         }
     }
 
+    void drain_client_ready_requests() {
+        std::vector<HSteamNetConnection> pending;
+        {
+            std::scoped_lock lock{pending_ready_mutex_};
+            pending.swap(pending_client_ready_);
+        }
+        for (const HSteamNetConnection connection : pending) {
+            try {
+                start_client_listeners(connection);
+            } catch (const std::exception& exception) {
+                fail(exception.what());
+            }
+        }
+    }
+
     void drain_messages() {
         constexpr std::size_t batch_size = 64U;
         constexpr std::size_t max_batches_per_tick = 4U;
@@ -1021,6 +1053,7 @@ class Application::Impl final {
             steam_runtime_->run_callbacks();
             drain_kick_requests();
             drain_transport_close_requests();
+            drain_client_ready_requests();
             drain_messages();
             poll_client_reconnect();
             poll_pop_fallback();
@@ -1136,6 +1169,8 @@ class Application::Impl final {
 
     std::mutex pending_close_mutex_;
     std::vector<PendingTransportClose> pending_transport_closes_;
+    std::mutex pending_ready_mutex_;
+    std::vector<HSteamNetConnection> pending_client_ready_;
     std::mutex pending_kick_mutex_;
     std::vector<std::uint64_t> pending_kicks_;
 };
