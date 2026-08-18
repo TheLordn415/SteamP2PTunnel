@@ -8,8 +8,20 @@ set "dist_dir=%~dp0dist"
 where cmake >nul 2>nul
 if errorlevel 1 goto missing_cmake
 
-if not defined VCPKG_ROOT goto missing_vcpkg
-if not exist "%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" goto missing_vcpkg
+set "vcpkg_root=%VCPKG_ROOT%"
+if defined vcpkg_root if exist "%vcpkg_root%\scripts\buildsystems\vcpkg.cmake" goto vcpkg_ready
+
+set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "%vswhere%" for /f "usebackq tokens=*" %%I in (`"%vswhere%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "vs_install=%%I"
+if defined vs_install if exist "%vs_install%\VC\vcpkg\scripts\buildsystems\vcpkg.cmake" set "vcpkg_root=%vs_install%\VC\vcpkg"
+if defined vcpkg_root if exist "%vcpkg_root%\scripts\buildsystems\vcpkg.cmake" goto vcpkg_ready
+
+for /d %%D in ("%ProgramFiles%\Microsoft Visual Studio\*\*\VC\vcpkg") do if exist "%%~fD\scripts\buildsystems\vcpkg.cmake" set "vcpkg_root=%%~fD"
+if not defined vcpkg_root goto missing_vcpkg
+if not exist "%vcpkg_root%\scripts\buildsystems\vcpkg.cmake" goto missing_vcpkg
+
+:vcpkg_ready
+echo Using vcpkg: %vcpkg_root%
 
 if exist "%~dp0steamworks_sdk\sdk\public\steam\steam_api.h" if exist "%~dp0steamworks_sdk\sdk\redistributable_bin\win64\steam_api64.lib" if exist "%~dp0steamworks_sdk\sdk\redistributable_bin\win64\steam_api64.dll" goto sdk_ready
 if not defined STEAMWORKS_SDK_PATH goto missing_sdk
@@ -20,7 +32,7 @@ if not exist "%STEAMWORKS_SDK_PATH%\redistributable_bin\win64\steam_api64.dll" g
 :sdk_ready
 echo Configuring Release build...
 cmake -S "%source_dir%" -B "%build_dir%" -A x64 ^
-    "-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" ^
+    "-DCMAKE_TOOLCHAIN_FILE=%vcpkg_root%\scripts\buildsystems\vcpkg.cmake" ^
     -DVCPKG_TARGET_TRIPLET=x64-windows-static ^
     -DSTEAM_TUNNEL_BUILD_TESTS=ON ^
     "-DSTEAMWORKS_SDK_PATH=%STEAMWORKS_SDK_PATH%"
@@ -52,7 +64,8 @@ echo CMake was not found in PATH.
 goto failed
 
 :missing_vcpkg
-echo VCPKG_ROOT is missing or does not contain scripts\buildsystems\vcpkg.cmake.
+echo vcpkg was not found. Set VCPKG_ROOT to the vcpkg directory,
+echo not to scripts\buildsystems\vcpkg.cmake.
 goto failed
 
 :missing_sdk

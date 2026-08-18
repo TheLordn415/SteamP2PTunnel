@@ -101,7 +101,7 @@ steam-tunnel.exe version
 
 Steamworks SDK не коммитится в репозиторий. Путь определяется в порядке: CMake-параметр `STEAMWORKS_SDK_PATH`, одноимённая переменная окружения, затем локальная игнорируемая директория `steamworks_sdk/sdk`.
 
-Для автоматической Release-сборки, запуска тестов и подготовки готовой папки `dist` выполните `build.bat`. Скрипт проверяет CMake, `VCPKG_ROOT` и Steamworks SDK.
+Для автоматической Release-сборки, запуска тестов и подготовки готовой папки `dist` выполните `build.bat`. Скрипт проверяет CMake и Steamworks SDK, а vcpkg ищет сначала через `VCPKG_ROOT`, затем в актуальной установке Visual Studio. Значением `VCPKG_ROOT` должна быть директория vcpkg, а не путь к `vcpkg.cmake`.
 
 Пример сборки через PowerShell с локальным SDK:
 
