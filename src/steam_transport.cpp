@@ -275,12 +275,45 @@ std::vector<TransportMessage> SteamTransport::receive_messages(const std::size_t
 }
 
 std::size_t SteamTransport::pending_reliable_bytes(const HSteamNetConnection connection) const {
-    SteamNetConnectionRealTimeStatus_t status{};
-    if (sockets_->GetConnectionRealTimeStatus(connection, &status, 0, nullptr) != k_EResultOK ||
-        status.m_cbPendingReliable <= 0) {
+    const std::optional<ConnectionStatistics> statistics = connection_statistics(connection);
+    if (!statistics) {
         return 0U;
     }
-    return static_cast<std::size_t>(status.m_cbPendingReliable);
+    return statistics->pending_reliable_bytes;
+}
+
+std::optional<ConnectionStatistics>
+SteamTransport::connection_statistics(const HSteamNetConnection connection) const {
+    {
+        std::scoped_lock lock{mutex_};
+        if (!connections_.contains(connection)) {
+            return std::nullopt;
+        }
+    }
+
+    SteamNetConnectionRealTimeStatus_t status{};
+    if (sockets_->GetConnectionRealTimeStatus(connection, &status, 0, nullptr) != k_EResultOK) {
+        return std::nullopt;
+    }
+
+    const auto nonnegative_size = [](const int value) {
+        return value > 0 ? static_cast<std::size_t>(value) : 0U;
+    };
+    const auto known_quality = [](const float value) -> std::optional<float> {
+        return value >= 0.0F ? std::optional<float>{value} : std::nullopt;
+    };
+    return ConnectionStatistics{
+        .state = status.m_eState,
+        .ping_ms = status.m_nPing > 0 ? std::optional<int>{status.m_nPing} : std::nullopt,
+        .local_connection_quality = known_quality(status.m_flConnectionQualityLocal),
+        .remote_connection_quality = known_quality(status.m_flConnectionQualityRemote),
+        .pending_reliable_bytes = nonnegative_size(status.m_cbPendingReliable),
+        .pending_unreliable_bytes = nonnegative_size(status.m_cbPendingUnreliable),
+        .sent_unacknowledged_reliable_bytes = nonnegative_size(status.m_cbSentUnackedReliable),
+        .outgoing_bytes_per_second = std::max(status.m_flOutBytesPerSec, 0.0F),
+        .incoming_bytes_per_second = std::max(status.m_flInBytesPerSec, 0.0F),
+        .send_rate_bytes_per_second = std::max(status.m_nSendRateBytesPerSecond, 0),
+    };
 }
 
 void SteamTransport::close_connection(const HSteamNetConnection connection, const int reason,

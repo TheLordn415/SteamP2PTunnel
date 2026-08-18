@@ -1,0 +1,78 @@
+#include "steam_tunnel/status_snapshot.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <string>
+
+namespace steam_tunnel {
+
+std::string_view player_connection_state_name(const PlayerConnectionState state) noexcept {
+    switch (state) {
+    case PlayerConnectionState::lobby_only:
+        return "lobby_only";
+    case PlayerConnectionState::connecting:
+        return "connecting";
+    case PlayerConnectionState::connected:
+        return "connected";
+    case PlayerConnectionState::active:
+        return "active";
+    case PlayerConnectionState::disconnected:
+        return "disconnected";
+    }
+    return "unknown";
+}
+
+std::string serialize_status_snapshot(const StatusSnapshot& snapshot) {
+    using Json = nlohmann::json;
+
+    Json players = Json::array();
+    for (const PlayerStatus& player : snapshot.players) {
+        players.push_back({
+            {"steam_id", std::to_string(player.steam_id)},
+            {"nickname", player.nickname},
+            {"lobby_member", player.lobby_member},
+            {"host", player.host},
+            {"connection_state", player_connection_state_name(player.connection_state)},
+            {"ping_ms", player.ping_ms},
+            {"local_connection_quality", player.local_connection_quality},
+            {"remote_connection_quality", player.remote_connection_quality},
+            {"pending_reliable_bytes", player.pending_reliable_bytes},
+            {"pending_unreliable_bytes", player.pending_unreliable_bytes},
+            {"outgoing_bytes_per_second", player.outgoing_bytes_per_second},
+            {"incoming_bytes_per_second", player.incoming_bytes_per_second},
+            {"relay_pop", player.relay_pop},
+            {"bytes_sent", player.bytes_sent},
+            {"bytes_received", player.bytes_received},
+        });
+    }
+
+    const auto generated_at = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  snapshot.generated_at.time_since_epoch())
+                                  .count();
+    const Json document{
+        {"schema_version", snapshot.schema_version},
+        {"application",
+         {
+             {"version", snapshot.application_version},
+             {"mode", snapshot.mode},
+             {"tunnel_type", snapshot.tunnel_type},
+         }},
+        {"lobby",
+         {
+             {"id", std::to_string(snapshot.lobby_id)},
+             {"session_status", snapshot.session_status},
+         }},
+        {"local_user",
+         {
+             {"steam_id", std::to_string(snapshot.local_steam_id)},
+             {"nickname", snapshot.local_nickname},
+         }},
+        {"players", std::move(players)},
+        {"generated_at_unix_ms", generated_at},
+    };
+    return document.dump();
+}
+
+} // namespace steam_tunnel

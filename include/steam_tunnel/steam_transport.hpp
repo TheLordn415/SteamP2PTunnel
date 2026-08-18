@@ -59,6 +59,20 @@ struct RelayNetworkStatus {
     std::string debug_message;
 };
 
+/** @brief Snapshot of real-time delivery metrics for one established connection. */
+struct ConnectionStatistics {
+    ESteamNetworkingConnectionState state{k_ESteamNetworkingConnectionState_None};
+    std::optional<int> ping_ms;
+    std::optional<float> local_connection_quality;
+    std::optional<float> remote_connection_quality;
+    std::size_t pending_reliable_bytes{};
+    std::size_t pending_unreliable_bytes{};
+    std::size_t sent_unacknowledged_reliable_bytes{};
+    float outgoing_bytes_per_second{};
+    float incoming_bytes_per_second{};
+    int send_rate_bytes_per_second{};
+};
+
 [[nodiscard]] std::string_view
 steam_connection_state_name(ESteamNetworkingConnectionState state) noexcept;
 [[nodiscard]] std::string_view steam_connection_end_name(int reason) noexcept;
@@ -101,6 +115,10 @@ class SteamTransport final {
 
     /** @brief Returns the current reliable Steam send queue size. */
     [[nodiscard]] std::size_t pending_reliable_bytes(HSteamNetConnection connection) const;
+
+    /** @brief Returns current delivery metrics, or nullopt for an unknown connection. */
+    [[nodiscard]] std::optional<ConnectionStatistics>
+    connection_statistics(HSteamNetConnection connection) const;
 
     /** @brief Closes and forgets one connection. */
     void close_connection(HSteamNetConnection connection,

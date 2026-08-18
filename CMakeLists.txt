@@ -31,6 +31,7 @@ add_library(steam_tunnel_core STATIC
     src/config.cpp
     src/runtime_paths.cpp
     src/session_nonce.cpp
+    src/status_snapshot.cpp
     src/tcp_connector.cpp
     src/tcp_server.cpp
     src/tunnel_protocol.cpp
@@ -151,6 +152,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/lobby_metadata_tests.cpp
         tests/runtime_paths_tests.cpp
         tests/session_nonce_tests.cpp
+        tests/status_snapshot_tests.cpp
         tests/steam_transport_tests.cpp
         tests/tunnel_protocol_tests.cpp
     )
