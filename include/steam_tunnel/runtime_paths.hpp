@@ -9,6 +9,7 @@ struct RuntimePaths {
     std::filesystem::path executable_directory;
     std::filesystem::path config;
     std::filesystem::path steam_app_id;
+    std::filesystem::path status_web_root;
 };
 
 [[nodiscard]] RuntimePaths resolve_runtime_paths(

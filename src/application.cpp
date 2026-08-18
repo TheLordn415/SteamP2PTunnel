@@ -186,7 +186,7 @@ class Application::Impl final {
             signal_guard_ = std::make_unique<ConsoleSignalGuard>(stop_requested_);
             configure_callbacks();
             publish_status_snapshot();
-            start_status_page();
+            start_status_page(paths.status_web_root);
             start_io_threads();
 
             if (options.command == Command::host) {
@@ -256,13 +256,14 @@ class Application::Impl final {
         }
     }
 
-    void start_status_page() {
+    void start_status_page(const std::filesystem::path& web_root) {
         if (!config_.status_page_enabled) {
             spdlog::info("Local status page is disabled");
             return;
         }
-        status_http_server_ = std::make_shared<StatusHttpServer>(
-            io_context_, [this] { return status_snapshot_.load(std::memory_order_acquire); });
+        status_http_server_ = std::make_shared<StatusHttpServer>(io_context_, web_root, [this] {
+            return status_snapshot_.load(std::memory_order_acquire);
+        });
         const std::uint16_t selected_port = status_http_server_->start(config_.status_page_port);
         std::cout << "Status page: http://127.0.0.1:" << selected_port << "/\n";
         spdlog::info("Local status page: http://127.0.0.1:{}/", selected_port);

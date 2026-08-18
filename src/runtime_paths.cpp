@@ -39,6 +39,7 @@ resolve_runtime_paths(const std::optional<std::filesystem::path>& explicit_confi
     paths.config =
         explicit_config_path ? *explicit_config_path : paths.executable_directory / "config.json";
     paths.steam_app_id = paths.executable_directory / "steam_appid.txt";
+    paths.status_web_root = paths.executable_directory / "web";
     return paths;
 }
 

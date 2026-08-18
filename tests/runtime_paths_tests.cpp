@@ -36,6 +36,7 @@ TEST_CASE("Default runtime files are resolved relative to the executable") {
     REQUIRE(after.executable_directory == before.executable_directory);
     REQUIRE(after.config == before.executable_directory / "config.json");
     REQUIRE(after.steam_app_id == before.executable_directory / "steam_appid.txt");
+    REQUIRE(after.status_web_root == before.executable_directory / "web");
 
     std::filesystem::current_path(before.executable_directory);
     std::error_code ignored;

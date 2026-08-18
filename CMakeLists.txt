@@ -125,6 +125,9 @@ add_custom_command(TARGET steam-tunnel POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "$<TARGET_FILE:Steamworks::Steamworks>"
         "$<TARGET_FILE_DIR:steam-tunnel>"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/web"
+        "$<TARGET_FILE_DIR:steam-tunnel>/web"
     VERBATIM
 )
 
@@ -142,6 +145,7 @@ install(PROGRAMS
     client.bat
     DESTINATION .
 )
+install(DIRECTORY web DESTINATION .)
 
 if(STEAM_TUNNEL_BUILD_TESTS)
     include(CTest)
