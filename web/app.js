@@ -22,7 +22,10 @@ const stateLabels = {
     connected: "Подключён",
     active: "Активен",
     disconnected: "Отключён",
+    kicked: "Исключён",
 };
+
+const pendingKicks = new Set();
 
 const appendCell = (row, value, className = "") => {
     const cell = document.createElement("td");
@@ -32,7 +35,7 @@ const appendCell = (row, value, className = "") => {
     return cell;
 };
 
-const renderPlayer = (player) => {
+const renderPlayer = (player, canManage) => {
     const row = document.createElement("tr");
     const identity = document.createElement("td");
     const name = document.createElement("div");
@@ -57,6 +60,21 @@ const renderPlayer = (player) => {
         row,
         player.pending_reliable_bytes == null ? "—" : formatBytes(player.pending_reliable_bytes),
     );
+    if (canManage) {
+        const actions = appendCell(row, "", "actions");
+        if (player.host || player.connection_state === "kicked") {
+            setText(actions, "—");
+        } else {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "kick-button";
+            button.disabled = pendingKicks.has(player.steam_id);
+            setText(button, button.disabled ? "Исключение…" : "Кикнуть");
+            button.setAttribute("aria-label", `Исключить ${player.nickname || player.steam_id}`);
+            button.addEventListener("click", () => kickPlayer(player, button));
+            actions.append(button);
+        }
+    }
     return row;
 };
 
@@ -66,8 +84,10 @@ const render = (data) => {
     setText(byId("lobby"), data.lobby.id === "0" ? "—" : data.lobby.id);
     setText(byId("session"), data.lobby.session_status);
 
+    const canManage = data.application.mode === "host";
+    byId("actions-header").hidden = !canManage;
     const players = byId("players");
-    players.replaceChildren(...data.players.map(renderPlayer));
+    players.replaceChildren(...data.players.map((player) => renderPlayer(player, canManage)));
     byId("empty").hidden = data.players.length !== 0;
     setText(
         byId("health"),
@@ -75,6 +95,34 @@ const render = (data) => {
     );
     byId("health").className = "";
     byId("dot").classList.remove("error");
+};
+
+const kickPlayer = async (player, button) => {
+    const label = player.nickname || player.steam_id;
+    if (!window.confirm(`Исключить ${label} из Lobby и закрыть его туннель?`)) {
+        return;
+    }
+
+    pendingKicks.add(player.steam_id);
+    button.disabled = true;
+    setText(button, "Исключение…");
+    try {
+        const response = await fetch(`/api/players/${player.steam_id}/kick`, {
+            method: "POST",
+            headers: {"X-Steam-Tunnel-Control": "kick"},
+        });
+        if (!response.ok) {
+            const details = await response.json().catch(() => ({}));
+            throw new Error(details.error || `HTTP ${response.status}`);
+        }
+        setText(byId("health"), `Команда кика для ${label} принята`);
+        await refresh();
+    } catch (error) {
+        pendingKicks.delete(player.steam_id);
+        button.disabled = false;
+        setText(button, "Кикнуть");
+        window.alert(`Не удалось исключить игрока: ${error.message}`);
+    }
 };
 
 const refresh = async () => {

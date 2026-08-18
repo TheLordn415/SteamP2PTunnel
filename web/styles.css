@@ -158,6 +158,41 @@ tbody tr:last-child td {
     color: #ffd568;
 }
 
+.badge.kicked {
+    background: #55242d;
+    color: #ff9ba7;
+}
+
+.actions {
+    min-width: 126px;
+}
+
+.kick-button {
+    padding: 7px 11px;
+    border: 1px solid #a84150;
+    border-radius: 8px;
+    background: #54212a;
+    color: #ffd6da;
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.kick-button:hover:not(:disabled) {
+    background: #712b37;
+}
+
+.kick-button:focus-visible {
+    outline: 2px solid #ff8795;
+    outline-offset: 2px;
+}
+
+.kick-button:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
 .empty {
     padding: 34px;
     color: #91a2bd;
@@ -183,7 +218,7 @@ tbody tr:last-child td {
     }
 
     table {
-        min-width: 760px;
+        min-width: 880px;
     }
 }
 
