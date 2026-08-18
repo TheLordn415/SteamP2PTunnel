@@ -36,6 +36,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -233,6 +234,15 @@ class Application::Impl final {
                     close_session_for_member(steam_id);
                 }
             });
+        lobby_manager_->set_kick_handler([this](const std::uint64_t steam_id) {
+            if (options_.command != Command::client ||
+                steam_id != steam_runtime_->current_user_id()) {
+                return;
+            }
+            spdlog::warn("Lobby owner removed the local Steam user from the session");
+            lobby_manager_->leave_lobby();
+            fail("Removed from the Lobby by its owner");
+        });
         steam_transport_->set_event_handler(
             [this](const TransportEvent& event) { handle_transport_event(event); });
     }
@@ -261,9 +271,10 @@ class Application::Impl final {
             spdlog::info("Local status page is disabled");
             return;
         }
-        status_http_server_ = std::make_shared<StatusHttpServer>(io_context_, web_root, [this] {
-            return status_snapshot_.load(std::memory_order_acquire);
-        });
+        status_http_server_ = std::make_shared<StatusHttpServer>(
+            io_context_, web_root,
+            [this] { return status_snapshot_.load(std::memory_order_acquire); },
+            [this](const std::uint64_t steam_id) { return enqueue_kick_request(steam_id); });
         const std::uint16_t selected_port = status_http_server_->start(config_.status_page_port);
         std::cout << "Status page: http://127.0.0.1:" << selected_port << "/\n";
         spdlog::info("Local status page: http://127.0.0.1:{}/", selected_port);
@@ -389,6 +400,9 @@ class Application::Impl final {
                     }
                 }
             }
+            if (kicked_members_.contains(steam_id)) {
+                player.connection_state = PlayerConnectionState::kicked;
+            }
             snapshot.players.push_back(std::move(player));
         }
 
@@ -431,6 +445,7 @@ class Application::Impl final {
             const bool authorized = lobby_manager_->lobby_id() != 0U &&
                                     remote_id != steam_runtime_->current_user_id() &&
                                     lobby_manager_->is_member(remote_id) &&
+                                    !kicked_members_.contains(remote_id) &&
                                     steam_transport_->connection_count() < config_.max_clients;
             spdlog::info("P2P request from Steam user {}: {}",
                          steam_runtime_->user_label(remote_id),
@@ -644,7 +659,7 @@ class Application::Impl final {
             return;
         }
         if (!lobby_manager_->is_member(remote_steam_id) ||
-            sessions_.size() >= config_.max_clients) {
+            kicked_members_.contains(remote_steam_id) || sessions_.size() >= config_.max_clients) {
             steam_transport_->close_connection(connection, k_ESteamNetConnectionEnd_App_Generic,
                                                "Client is no longer authorized or Host is full");
             return;
@@ -719,14 +734,16 @@ class Application::Impl final {
         }
     }
 
-    void close_session_for_member(const std::uint64_t remote_id) {
+    void close_session_for_member(
+        const std::uint64_t remote_id,
+        const std::string& reason = "Steam user left the active Lobby") {
         const bool owner_left = options_.command == Command::client && remote_id == client_host_id_;
         for (auto iterator = sessions_.begin(); iterator != sessions_.end(); ++iterator) {
             if (iterator->second->remote_steam_id() == remote_id) {
                 const HSteamNetConnection connection = iterator->first;
                 steam_transport_->close_connection(connection, k_ESteamNetConnectionEnd_App_Generic,
-                                                   "Steam user left the active Lobby");
-                disconnect_session(connection, "Steam user left the active Lobby", false);
+                                                   reason);
+                disconnect_session(connection, reason, false);
                 if (owner_left) {
                     fail("Lobby owner left the Lobby");
                 }
@@ -735,6 +752,47 @@ class Application::Impl final {
         }
         if (owner_left) {
             fail("Lobby owner left the Lobby");
+        }
+    }
+
+    bool enqueue_kick_request(const std::uint64_t steam_id) {
+        constexpr std::size_t maximum_pending_requests = 32U;
+        if (options_.command != Command::host || steam_id == 0U || stop_requested_) {
+            return false;
+        }
+        std::scoped_lock lock{pending_kick_mutex_};
+        if (std::ranges::find(pending_kicks_, steam_id) != pending_kicks_.end()) {
+            return true;
+        }
+        if (pending_kicks_.size() >= maximum_pending_requests) {
+            return false;
+        }
+        pending_kicks_.push_back(steam_id);
+        return true;
+    }
+
+    void drain_kick_requests() {
+        std::vector<std::uint64_t> pending;
+        {
+            std::scoped_lock lock{pending_kick_mutex_};
+            pending.swap(pending_kicks_);
+        }
+        for (const std::uint64_t steam_id : pending) {
+            const std::uint64_t owner_id = lobby_manager_->owner_id();
+            if (options_.command != Command::host || owner_id == 0U || steam_id == owner_id ||
+                !lobby_manager_->is_member(steam_id) || kicked_members_.contains(steam_id)) {
+                spdlog::warn("Ignored stale or unauthorized kick request for SteamID {}", steam_id);
+                continue;
+            }
+
+            kicked_members_.insert(steam_id);
+            const bool notified = lobby_manager_->request_member_leave(steam_id);
+            close_session_for_member(steam_id, "Removed from the tunnel by the Lobby owner");
+            publish_status_snapshot();
+            spdlog::warn("Host removed Steam user {} from the tunnel{}",
+                         steam_runtime_->user_label(steam_id),
+                         notified ? " and requested Lobby departure"
+                                  : "; Lobby departure request could not be sent");
         }
     }
 
@@ -961,6 +1019,7 @@ class Application::Impl final {
     void main_loop() {
         while (!stop_requested_) {
             steam_runtime_->run_callbacks();
+            drain_kick_requests();
             drain_transport_close_requests();
             drain_messages();
             poll_client_reconnect();
@@ -1056,6 +1115,7 @@ class Application::Impl final {
     std::shared_ptr<StatusHttpServer> status_http_server_;
     std::unordered_map<HSteamNetConnection, std::shared_ptr<TunnelSession>> sessions_;
     std::unordered_map<std::uint64_t, CachedNickname> nickname_cache_;
+    std::unordered_set<std::uint64_t> kicked_members_;
     std::atomic<std::shared_ptr<const StatusSnapshot>> status_snapshot_;
     std::chrono::steady_clock::time_point next_status_snapshot_{};
 
@@ -1076,6 +1136,8 @@ class Application::Impl final {
 
     std::mutex pending_close_mutex_;
     std::vector<PendingTransportClose> pending_transport_closes_;
+    std::mutex pending_kick_mutex_;
+    std::vector<std::uint64_t> pending_kicks_;
 };
 
 Application::Application() : impl_{std::make_unique<Impl>()} {}

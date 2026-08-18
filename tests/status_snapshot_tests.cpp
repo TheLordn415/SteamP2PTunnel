@@ -64,3 +64,8 @@ TEST_CASE("Unavailable status metrics are serialized as null") {
     REQUIRE(player.at("relay_pop").is_null());
     REQUIRE(player.at("connection_state") == "lobby_only");
 }
+
+TEST_CASE("Kicked player state has a stable browser representation") {
+    REQUIRE(steam_tunnel::player_connection_state_name(
+                steam_tunnel::PlayerConnectionState::kicked) == "kicked");
+}

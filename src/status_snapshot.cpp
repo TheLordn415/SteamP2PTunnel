@@ -20,6 +20,8 @@ std::string_view player_connection_state_name(const PlayerConnectionState state)
         return "active";
     case PlayerConnectionState::disconnected:
         return "disconnected";
+    case PlayerConnectionState::kicked:
+        return "kicked";
     }
     return "unknown";
 }

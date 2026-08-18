@@ -7,11 +7,17 @@
 #include <asio/streambuf.hpp>
 #include <asio/write.hpp>
 
+#include <algorithm>
+#include <charconv>
+#include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <istream>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -23,6 +29,9 @@ namespace {
 
 constexpr std::size_t maximum_request_header_size = 8U * 1024U;
 constexpr std::uintmax_t maximum_asset_size = 1024U * 1024U;
+constexpr std::string_view kick_path_prefix = "/api/players/";
+constexpr std::string_view kick_path_suffix = "/kick";
+constexpr std::string_view control_header_name = "x-steam-tunnel-control";
 
 std::shared_ptr<const std::string> read_asset(const std::filesystem::path& web_root,
                                               const std::string_view filename) {
@@ -66,15 +75,87 @@ std::string make_response(const int status, const std::string_view reason,
     return response.str();
 }
 
+std::string lowercase_ascii(std::string value) {
+    std::ranges::transform(value, value.begin(), [](const unsigned char character) {
+        return static_cast<char>(std::tolower(character));
+    });
+    return value;
+}
+
+std::string_view trim_ascii_whitespace(std::string_view value) {
+    while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
+        value.remove_prefix(1U);
+    }
+    while (!value.empty() && (value.back() == ' ' || value.back() == '\t' ||
+                              value.back() == '\r')) {
+        value.remove_suffix(1U);
+    }
+    return value;
+}
+
+struct RequestHeaders {
+    bool kick_control{};
+    bool loopback_host{};
+};
+
+RequestHeaders parse_request_headers(std::istream& request) {
+    RequestHeaders result;
+    std::size_t host_header_count{};
+    std::string line;
+    while (std::getline(request, line)) {
+        if (line == "\r" || line.empty()) {
+            break;
+        }
+        const std::size_t separator = line.find(':');
+        if (separator == std::string::npos) {
+            continue;
+        }
+        const std::string name = lowercase_ascii(line.substr(0U, separator));
+        const std::string_view value =
+            trim_ascii_whitespace(std::string_view{line}.substr(separator + 1U));
+        if (name == control_header_name && value == "kick") {
+            result.kick_control = true;
+        }
+        if (name == "host") {
+            ++host_header_count;
+            result.loopback_host =
+                host_header_count == 1U &&
+                (value == "127.0.0.1" || value.starts_with("127.0.0.1:"));
+        }
+    }
+    return result;
+}
+
+std::optional<std::uint64_t> parse_kick_target(const std::string_view target) {
+    if (target.size() <= kick_path_prefix.size() + kick_path_suffix.size() ||
+        !target.starts_with(kick_path_prefix) || !target.ends_with(kick_path_suffix)) {
+        return std::nullopt;
+    }
+    const std::string_view id_text = target.substr(
+        kick_path_prefix.size(), target.size() - kick_path_prefix.size() - kick_path_suffix.size());
+    if (id_text.empty()) {
+        return std::nullopt;
+    }
+    std::uint64_t steam_id{};
+    const auto [end, error] =
+        std::from_chars(id_text.data(), id_text.data() + id_text.size(), steam_id);
+    if (error != std::errc{} || end != id_text.data() + id_text.size() || steam_id == 0U) {
+        return std::nullopt;
+    }
+    return steam_id;
+}
+
 class HttpSession final : public std::enable_shared_from_this<HttpSession> {
   public:
     HttpSession(asio::ip::tcp::socket socket, StatusHttpServer::SnapshotProvider snapshot_provider,
+                StatusHttpServer::KickHandler kick_handler,
                 std::shared_ptr<const std::string> index_html,
                 std::shared_ptr<const std::string> styles_css,
                 std::shared_ptr<const std::string> app_js)
         : socket_{std::move(socket)}, request_buffer_{maximum_request_header_size},
-          snapshot_provider_{std::move(snapshot_provider)}, index_html_{std::move(index_html)},
-          styles_css_{std::move(styles_css)}, app_js_{std::move(app_js)} {}
+          snapshot_provider_{std::move(snapshot_provider)}, kick_handler_{std::move(kick_handler)},
+          index_html_{std::move(index_html)}, styles_css_{std::move(styles_css)},
+          app_js_{std::move(app_js)} {}
 
     void start() {
         const std::shared_ptr<HttpSession> self = shared_from_this();
@@ -93,10 +174,15 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
         std::string target;
         std::string version;
         request >> method >> target >> version;
+        request.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
 
         if (method.empty() || target.empty() || (version != "HTTP/1.0" && version != "HTTP/1.1")) {
             send(make_response(400, "Bad Request", "application/json; charset=utf-8",
                                R"({"error":"invalid request"})"));
+            return;
+        }
+        if (method == "POST") {
+            handle_post(target, parse_request_headers(request));
             return;
         }
         if (method != "GET") {
@@ -131,6 +217,53 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
                            R"({"error":"not found"})"));
     }
 
+    void handle_post(const std::string_view target, const RequestHeaders& headers) {
+        const std::optional<std::uint64_t> steam_id = parse_kick_target(target);
+        if (!steam_id) {
+            send(make_response(404, "Not Found", "application/json; charset=utf-8",
+                               R"({"error":"not found"})"));
+            return;
+        }
+        if (!headers.kick_control || !headers.loopback_host) {
+            send(make_response(403, "Forbidden", "application/json; charset=utf-8",
+                               R"({"error":"local control headers required"})"));
+            return;
+        }
+
+        const std::shared_ptr<const StatusSnapshot> snapshot = snapshot_provider_();
+        if (!snapshot) {
+            send(make_response(503, "Service Unavailable", "application/json; charset=utf-8",
+                               R"({"error":"status unavailable"})"));
+            return;
+        }
+        if (snapshot->mode != "host" || snapshot->lobby_id == 0U) {
+            send(make_response(403, "Forbidden", "application/json; charset=utf-8",
+                               R"({"error":"host control only"})"));
+            return;
+        }
+        const auto player = std::ranges::find_if(snapshot->players, [steam_id](const auto& item) {
+            return item.steam_id == *steam_id;
+        });
+        if (player == snapshot->players.end()) {
+            send(make_response(404, "Not Found", "application/json; charset=utf-8",
+                               R"({"error":"player not found"})"));
+            return;
+        }
+        if (player->host || !player->lobby_member ||
+            player->connection_state == PlayerConnectionState::kicked) {
+            send(make_response(403, "Forbidden", "application/json; charset=utf-8",
+                               R"({"error":"player cannot be kicked"})"));
+            return;
+        }
+        if (!kick_handler_ || !kick_handler_(*steam_id)) {
+            send(make_response(503, "Service Unavailable", "application/json; charset=utf-8",
+                               R"({"error":"control queue unavailable"})"));
+            return;
+        }
+        send(make_response(202, "Accepted", "application/json; charset=utf-8",
+                           R"({"status":"accepted"})"));
+    }
+
     void send(std::string response) {
         const std::shared_ptr<std::string> owned =
             std::make_shared<std::string>(std::move(response));
@@ -146,6 +279,7 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
     asio::ip::tcp::socket socket_;
     asio::streambuf request_buffer_;
     StatusHttpServer::SnapshotProvider snapshot_provider_;
+    StatusHttpServer::KickHandler kick_handler_;
     std::shared_ptr<const std::string> index_html_;
     std::shared_ptr<const std::string> styles_css_;
     std::shared_ptr<const std::string> app_js_;
@@ -154,9 +288,9 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
 } // namespace
 
 StatusHttpServer::StatusHttpServer(asio::io_context& io_context, std::filesystem::path web_root,
-                                   SnapshotProvider snapshot_provider)
+                                   SnapshotProvider snapshot_provider, KickHandler kick_handler)
     : strand_{asio::make_strand(io_context)}, acceptor_{strand_}, web_root_{std::move(web_root)},
-      snapshot_provider_{std::move(snapshot_provider)} {
+      snapshot_provider_{std::move(snapshot_provider)}, kick_handler_{std::move(kick_handler)} {
     if (web_root_.empty()) {
         throw std::invalid_argument("Status HTTP server requires a web asset directory");
     }
@@ -226,7 +360,8 @@ void StatusHttpServer::accept_next() {
         }
         if (!error) {
             std::make_shared<HttpSession>(std::move(socket), self->snapshot_provider_,
-                                          self->index_html_, self->styles_css_, self->app_js_)
+                                          self->kick_handler_, self->index_html_, self->styles_css_,
+                                          self->app_js_)
                 ->start();
         }
         if (error != asio::error::operation_aborted) {

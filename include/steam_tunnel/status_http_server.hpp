@@ -26,15 +26,17 @@ class StatusHttpServerError final : public std::runtime_error {
 class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpServer> {
   public:
     using SnapshotProvider = std::function<std::shared_ptr<const StatusSnapshot>()>;
+    using KickHandler = std::function<bool(std::uint64_t)>;
 
     /**
      * @brief Constructs an inactive loopback server.
      * @param io_context I/O context that owns all listener and connection operations.
      * @param web_root Directory containing index.html, styles.css, and app.js.
      * @param snapshot_provider Thread-safe provider that returns the latest immutable snapshot.
+     * @param kick_handler Thread-safe handler that queues a validated Host kick request.
      */
     StatusHttpServer(asio::io_context& io_context, std::filesystem::path web_root,
-                     SnapshotProvider snapshot_provider);
+                     SnapshotProvider snapshot_provider, KickHandler kick_handler = {});
 
     /**
      * @brief Binds 127.0.0.1 and begins accepting HTTP connections.
@@ -61,6 +63,7 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
     asio::ip::tcp::acceptor acceptor_;
     std::filesystem::path web_root_;
     SnapshotProvider snapshot_provider_;
+    KickHandler kick_handler_;
     std::shared_ptr<const std::string> index_html_;
     std::shared_ptr<const std::string> styles_css_;
     std::shared_ptr<const std::string> app_js_;

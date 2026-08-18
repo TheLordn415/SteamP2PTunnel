@@ -17,6 +17,7 @@ enum class PlayerConnectionState {
     connected,
     active,
     disconnected,
+    kicked,
 };
 
 /** @brief Returns the stable JSON name of a player connection state. */
