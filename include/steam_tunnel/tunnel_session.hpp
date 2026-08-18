@@ -41,7 +41,7 @@ enum class SessionState {
 struct TunnelSessionOptions {
     SessionRole role{};
     std::uint64_t remote_steam_id{};
-    SemanticVersion application_version{0, 2, 0};
+    SemanticVersion application_version{0, 3, 0};
     std::array<std::uint8_t, 16> session_nonce{};
     std::string target_host{"127.0.0.1"};
     std::uint16_t target_port{25565};

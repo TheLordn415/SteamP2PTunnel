@@ -64,7 +64,7 @@ TEST_CASE("Client session emits a validated handshake for a local TCP connection
     REQUIRE_FALSE(sent_messages.empty());
     const steam_tunnel::Frame handshake =
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.front());
-    constexpr steam_tunnel::SemanticVersion expected_version{0, 2, 0};
+    constexpr steam_tunnel::SemanticVersion expected_version{0, 3, 0};
     REQUIRE(handshake.type == steam_tunnel::FrameType::handshake_request);
     REQUIRE(steam_tunnel::TunnelProtocol::parse_handshake_request(handshake).application_version ==
             expected_version);
@@ -90,7 +90,7 @@ TEST_CASE("Host session rejects a handshake with the wrong nonce") {
     session->start();
 
     steam_tunnel::HandshakeRequest request{
-        .application_version = {0, 2, 0},
+        .application_version = {0, 3, 0},
         .tunnel_type = 1,
         .session_nonce = {},
     };

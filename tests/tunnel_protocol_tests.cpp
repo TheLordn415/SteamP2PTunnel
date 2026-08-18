@@ -12,7 +12,7 @@ namespace {
 
 steam_tunnel::HandshakeRequest sample_request() {
     steam_tunnel::HandshakeRequest request{
-        .application_version = {.major = 0, .minor = 2, .patch = 0},
+        .application_version = {.major = 0, .minor = 3, .patch = 0},
         .tunnel_type = 1,
     };
     for (std::size_t index = 0; index < request.session_nonce.size(); ++index) {

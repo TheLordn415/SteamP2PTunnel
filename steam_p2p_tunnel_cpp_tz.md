@@ -266,7 +266,7 @@ steam-tunnel.exe version
 После успешного запуска Host должен вывести минимум:
 
 ```text
-Steam P2P Tunnel 0.2.0
+Steam P2P Tunnel 0.3.0
 Mode: Host
 Steam AppID: 480 (Spacewar)
 Steam user: <SteamID>
@@ -282,7 +282,7 @@ Waiting for clients...
 После успешного входа в Lobby и установки P2P Client должен выполнить автоматический поиск порта и вывести минимум:
 
 ```text
-Steam P2P Tunnel 0.2.0
+Steam P2P Tunnel 0.3.0
 Mode: Client
 Connected to lobby: <LobbyID>
 Connected to host: <SteamID>
@@ -382,7 +382,7 @@ max_clients
 ```text
 project_id=steam-network-lobby
 protocol_version=1
-application_version=0.2.0
+application_version=0.3.0
 tunnel_type=tcp
 session_status=waiting
 session_nonce=<случайное значение>
@@ -517,7 +517,7 @@ struct FrameHeader {
 
 Версия протокола задаётся полем `version` заголовка. В Lobby `session_nonce` хранится как 32 шестнадцатеричных символа, а в handshake передаётся как 16 исходных байт.
 
-В версии приложения `0.2.0` бинарная версия wire protocol остаётся `1`, а числовой тип TCP-туннеля остаётся `1`, поскольку формат кадров не меняется. Клиенты приложения `0.1.0` и `0.2.0` намеренно несовместимы через проверку `application_version` и Lobby metadata `tunnel_type=tcp`.
+В версии приложения `0.3.0` бинарная версия wire protocol остаётся `1`, а числовой тип TCP-туннеля остаётся `1`, поскольку формат кадров не меняется. Клиенты приложения `0.2.0` и `0.3.0` намеренно несовместимы через проверку `application_version` и Lobby metadata `tunnel_type=tcp`.
 
 ### 9.2. HandshakeResponse
 

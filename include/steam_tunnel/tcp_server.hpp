@@ -30,7 +30,7 @@ class TcpServer final : public std::enable_shared_from_this<TcpServer> {
 
     /**
      * @brief Binds the first available loopback port and begins accepting connections.
-     * @param bind_host Must be 127.0.0.1 for version 0.2.0.
+     * @param bind_host Must be 127.0.0.1 for version 0.3.0.
      * @param range_start First candidate port.
      * @param range_end Last candidate port, inclusive.
      * @param port_override Optional diagnostic port that bypasses range scanning.
