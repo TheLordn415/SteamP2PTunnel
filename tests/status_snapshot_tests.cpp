@@ -11,7 +11,7 @@ TEST_CASE("Status snapshot preserves 64-bit Steam identifiers as JSON strings") 
     constexpr std::uint64_t steam_id = 76561198000000001ULL;
     constexpr std::uint64_t lobby_id = 109775241234567890ULL;
     steam_tunnel::StatusSnapshot snapshot{
-        .application_version = "0.4.0",
+        .application_version = "0.4.1",
         .mode = "host",
         .tunnel_type = "both",
         .lobby_id = lobby_id,
@@ -63,7 +63,7 @@ TEST_CASE("Status snapshot preserves 64-bit Steam identifiers as JSON strings") 
 
 TEST_CASE("Unavailable status metrics are serialized as null") {
     const steam_tunnel::StatusSnapshot snapshot{
-        .application_version = "0.4.0",
+        .application_version = "0.4.1",
         .mode = "client",
         .players = {{
             .steam_id = 76561198000000002ULL,

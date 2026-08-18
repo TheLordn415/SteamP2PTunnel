@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     SteamP2PTunnel
-    VERSION 0.4.0
+    VERSION 0.4.1
     DESCRIPTION "TCP and UDP tunnel over SteamNetworkingSockets"
     LANGUAGES CXX
 )
@@ -30,7 +30,9 @@ add_library(steam_tunnel_core STATIC
     src/client_listeners.cpp
     src/cli.cpp
     src/config.cpp
+    src/repeated_event_throttle.cpp
     src/runtime_paths.cpp
+    src/session_event_logger.cpp
     src/session_nonce.cpp
     src/status_snapshot.cpp
     src/status_http_server.cpp
@@ -157,7 +159,9 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/cli_tests.cpp
         tests/config_tests.cpp
         tests/lobby_metadata_tests.cpp
+        tests/repeated_event_throttle_tests.cpp
         tests/runtime_paths_tests.cpp
+        tests/session_event_logger_tests.cpp
         tests/session_nonce_tests.cpp
         tests/status_snapshot_tests.cpp
         tests/steam_transport_tests.cpp
@@ -213,7 +217,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     add_test(NAME application_version COMMAND steam-tunnel version)
     set_tests_properties(application_version PROPERTIES
         LABELS "smoke"
-        PASS_REGULAR_EXPRESSION "Steam P2P Tunnel 0.4.0"
+        PASS_REGULAR_EXPRESSION "Steam P2P Tunnel 0.4.1"
     )
     add_test(NAME application_help COMMAND steam-tunnel --help)
     set_tests_properties(application_help PROPERTIES

@@ -39,6 +39,14 @@ enum class SessionState {
     stopped,
 };
 
+/** @brief Semantic category used to route one observable session event to a log level. */
+enum class SessionEventKind : std::uint8_t {
+    lifecycle,
+    udp_to_steam,
+    udp_to_local,
+    udp_runtime_error,
+};
+
 /** @brief Observable state of one protocol-specific tunnel channel. */
 enum class ChannelState {
     disabled,
@@ -54,7 +62,7 @@ enum class ChannelState {
 struct TunnelSessionOptions {
     SessionRole role{};
     std::uint64_t remote_steam_id{};
-    SemanticVersion application_version{0, 4, 0};
+    SemanticVersion application_version{0, 4, 1};
     ConnectionType connection_type{ConnectionType::tcp};
     std::array<std::uint8_t, 16> session_nonce{};
     std::string target_host{"127.0.0.1"};
@@ -78,11 +86,10 @@ struct TunnelSessionStatistics {
 /** @brief Bridges one Steam P2P peer with its enabled TCP and UDP channels. */
 class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   public:
-    using SendHandler =
-        std::function<SendOutcome(std::span<const std::byte>, DeliveryMode)>;
+    using SendHandler = std::function<SendOutcome(std::span<const std::byte>, DeliveryMode)>;
     using PendingBytesHandler = std::function<std::size_t()>;
     using CloseTransportHandler = std::function<void(int, std::string)>;
-    using StateHandler = std::function<void(SessionState, const std::string&)>;
+    using StateHandler = std::function<void(SessionState, SessionEventKind, std::string_view)>;
     using ReadyHandler = std::function<void()>;
     using UdpDeliveryHandler = std::function<SendOutcome(std::span<const std::byte>)>;
 
@@ -157,15 +164,16 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void start_handshake_timeout();
     void start_health_check();
     void schedule_health_check();
-    [[nodiscard]] bool send_frame(const Frame& frame,
-                                  DeliveryMode mode = DeliveryMode::reliable);
+    [[nodiscard]] bool send_frame(const Frame& frame, DeliveryMode mode = DeliveryMode::reliable);
     [[nodiscard]] bool send_data(std::vector<std::byte> payload);
     void protocol_violation(const std::string& reason);
     void close_stream(std::uint16_t code, const std::string& reason, bool notify_remote);
     void clear_stream_resources();
     void terminate(const std::string& reason, bool request_transport_close);
-    void update_state(SessionState state, const std::string& reason);
-    void update_observable_state(const std::string& reason);
+    void update_state(SessionState state, std::string_view reason,
+                      SessionEventKind event_kind = SessionEventKind::lifecycle);
+    void update_observable_state(std::string_view reason,
+                                 SessionEventKind event_kind = SessionEventKind::lifecycle);
 
     asio::io_context& io_context_;
     asio::strand<asio::io_context::executor_type> strand_;

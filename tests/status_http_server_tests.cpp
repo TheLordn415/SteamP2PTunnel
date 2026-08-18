@@ -84,7 +84,7 @@ TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {
     asio::io_context io_context;
     const TemporaryWebRoot web_root;
     const auto snapshot = std::make_shared<steam_tunnel::StatusSnapshot>();
-    snapshot->application_version = "0.4.0";
+    snapshot->application_version = "0.4.1";
     snapshot->mode = "host";
     snapshot->lobby_id = 109775241234567890ULL;
     snapshot->players.push_back({

@@ -152,7 +152,8 @@ void TunnelSession::receive_local_udp_datagram(const std::span<const std::byte> 
             self->udp_to_steam_bytes_.fetch_add(size, std::memory_order_relaxed);
             self->udp_active_ = true;
             self->udp_error_ = false;
-            self->update_observable_state("UDP datagram forwarded to Steam");
+            self->update_observable_state("UDP datagram forwarded to Steam",
+                                          SessionEventKind::udp_to_steam);
         } else if (self->state_ != SessionState::stopped) {
             self->udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
         }
@@ -411,7 +412,7 @@ void TunnelSession::handle_udp_datagram(Frame frame) {
     steam_to_udp_bytes_.fetch_add(frame.payload.size(), std::memory_order_relaxed);
     udp_active_ = true;
     udp_error_ = false;
-    update_observable_state("UDP datagram forwarded locally");
+    update_observable_state("UDP datagram forwarded locally", SessionEventKind::udp_to_local);
 }
 
 void TunnelSession::handle_error(const Frame& frame) {
@@ -491,7 +492,7 @@ void TunnelSession::begin_host_udp_prepare() {
                     asio::post(self->strand_, [self, reason] {
                         self->udp_active_ = false;
                         self->udp_error_ = true;
-                        self->update_observable_state(reason);
+                        self->update_observable_state(reason, SessionEventKind::udp_runtime_error);
                     });
                 }
             },
@@ -812,23 +813,25 @@ void TunnelSession::terminate(const std::string& reason, const bool request_tran
     }
 }
 
-void TunnelSession::update_state(const SessionState state, const std::string& reason) {
+void TunnelSession::update_state(const SessionState state, const std::string_view reason,
+                                 const SessionEventKind event_kind) {
     state_ = state;
     if (state_handler_) {
-        state_handler_(state, reason);
+        state_handler_(state, event_kind, reason);
     }
 }
 
-void TunnelSession::update_observable_state(const std::string& reason) {
+void TunnelSession::update_observable_state(const std::string_view reason,
+                                            const SessionEventKind event_kind) {
     if (state_ == SessionState::stopped) {
         return;
     }
     if (!peer_ready_ || (tcp_channel_id_ != 0U && !tcp_active_)) {
-        update_state(SessionState::handshaking, reason);
+        update_state(SessionState::handshaking, reason, event_kind);
     } else if (tcp_active_ || udp_active_) {
-        update_state(SessionState::active, reason);
+        update_state(SessionState::active, reason, event_kind);
     } else {
-        update_state(SessionState::waiting, reason);
+        update_state(SessionState::waiting, reason, event_kind);
     }
 }
 

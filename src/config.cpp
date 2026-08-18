@@ -268,7 +268,7 @@ void validate_config(const AppConfig& config) {
         throw ConfigError("expected_project_id must be steam-network-lobby");
     }
     if (config.lobby_type != "friends_only") {
-        throw ConfigError("lobby_type must be friends_only in version 0.4.0");
+        throw ConfigError("lobby_type must be friends_only in version 0.4.1");
     }
     if (config.connection_type != ConnectionType::tcp &&
         config.connection_type != ConnectionType::udp &&
@@ -280,7 +280,7 @@ void validate_config(const AppConfig& config) {
         throw ConfigError("target_port must be between 1 and 65535");
     }
     if (config.client_bind_host != "127.0.0.1") {
-        throw ConfigError("client_bind_host must be 127.0.0.1 in version 0.4.0");
+        throw ConfigError("client_bind_host must be 127.0.0.1 in version 0.4.1");
     }
     if (config.client_port_range_start == 0U ||
         config.client_port_range_start > config.client_port_range_end) {

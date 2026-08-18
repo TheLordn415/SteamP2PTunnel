@@ -5,6 +5,7 @@
 #include "steam_tunnel/lobby_manager.hpp"
 #include "steam_tunnel/logging.hpp"
 #include "steam_tunnel/runtime_paths.hpp"
+#include "steam_tunnel/session_event_logger.hpp"
 #include "steam_tunnel/session_nonce.hpp"
 #include "steam_tunnel/status_http_server.hpp"
 #include "steam_tunnel/status_snapshot.hpp"
@@ -118,20 +119,6 @@ class ConsoleSignalGuard final {
     static inline std::atomic<std::atomic_bool*> target_{nullptr};
     bool installed_{};
 };
-
-std::string state_name(const SessionState state) {
-    switch (state) {
-    case SessionState::waiting:
-        return "waiting";
-    case SessionState::handshaking:
-        return "handshaking";
-    case SessionState::active:
-        return "active";
-    case SessionState::stopped:
-        return "stopped";
-    }
-    return "unknown";
-}
 
 } // namespace
 
@@ -660,8 +647,10 @@ class Application::Impl final {
                     .message = std::move(message),
                 });
             },
-            [remote_label](const SessionState state, const std::string& reason) {
-                spdlog::info("Session {} state {}: {}", remote_label, state_name(state), reason);
+            [event_logger = SessionEventLogger{remote_label}](
+                const SessionState state, const SessionEventKind event_kind,
+                const std::string_view reason) mutable {
+                event_logger.log(state, event_kind, reason);
             },
             role == SessionRole::client
                 ? TunnelSession::ReadyHandler{[this, connection] {
