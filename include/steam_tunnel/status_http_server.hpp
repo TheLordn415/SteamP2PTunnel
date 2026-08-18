@@ -8,9 +8,11 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <stdexcept>
+#include <string>
 
 namespace steam_tunnel {
 
@@ -20,7 +22,7 @@ class StatusHttpServerError final : public std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-/** @brief Serves an embedded status page and immutable JSON snapshots on loopback. */
+/** @brief Serves local status web assets and immutable JSON snapshots on loopback. */
 class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpServer> {
   public:
     using SnapshotProvider = std::function<std::shared_ptr<const StatusSnapshot>()>;
@@ -28,9 +30,11 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
     /**
      * @brief Constructs an inactive loopback server.
      * @param io_context I/O context that owns all listener and connection operations.
+     * @param web_root Directory containing index.html, styles.css, and app.js.
      * @param snapshot_provider Thread-safe provider that returns the latest immutable snapshot.
      */
-    StatusHttpServer(asio::io_context& io_context, SnapshotProvider snapshot_provider);
+    StatusHttpServer(asio::io_context& io_context, std::filesystem::path web_root,
+                     SnapshotProvider snapshot_provider);
 
     /**
      * @brief Binds 127.0.0.1 and begins accepting HTTP connections.
@@ -55,7 +59,11 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
 
     asio::strand<asio::io_context::executor_type> strand_;
     asio::ip::tcp::acceptor acceptor_;
+    std::filesystem::path web_root_;
     SnapshotProvider snapshot_provider_;
+    std::shared_ptr<const std::string> index_html_;
+    std::shared_ptr<const std::string> styles_css_;
+    std::shared_ptr<const std::string> app_js_;
     std::atomic_uint16_t selected_port_{};
     std::atomic_bool running_{};
 };

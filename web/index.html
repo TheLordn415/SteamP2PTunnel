@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Steam P2P Tunnel — статус</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+</head>
+<body>
+    <main>
+        <header>
+            <div>
+                <h1>Steam P2P Tunnel</h1>
+                <div class="muted">Локальная диагностика соединений</div>
+            </div>
+            <div class="live">
+                <span id="dot" class="dot"></span>
+                <span id="health">Обновление…</span>
+            </div>
+        </header>
+
+        <section class="summary">
+            <div class="card">
+                <div class="label">Режим</div>
+                <div id="mode" class="value">—</div>
+            </div>
+            <div class="card">
+                <div class="label">Тип туннеля</div>
+                <div id="tunnel" class="value">—</div>
+            </div>
+            <div class="card">
+                <div class="label">Lobby ID</div>
+                <div id="lobby" class="value">—</div>
+            </div>
+            <div class="card">
+                <div class="label">Состояние</div>
+                <div id="session" class="value">—</div>
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-title">Игроки</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Игрок</th>
+                        <th>Роль</th>
+                        <th>Соединение</th>
+                        <th>Ping</th>
+                        <th>Качество</th>
+                        <th>Трафик</th>
+                        <th>Очередь</th>
+                    </tr>
+                </thead>
+                <tbody id="players"></tbody>
+            </table>
+            <div id="empty" class="empty" hidden>Участники ещё не подключились</div>
+        </section>
+    </main>
+</body>
+</html>

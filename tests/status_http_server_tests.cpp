@@ -8,12 +8,49 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace {
+
+class TemporaryWebRoot final {
+  public:
+    TemporaryWebRoot() {
+        const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+        root_ =
+            std::filesystem::temp_directory_path() / ("steam-tunnel-web-" + std::to_string(suffix));
+        std::filesystem::create_directory(root_);
+        write(
+            "index.html",
+            R"(<!doctype html><link rel="stylesheet" href="/styles.css"><script src="/app.js" defer></script><h1>Steam P2P Tunnel</h1>)");
+        write("styles.css", "body { color: white; }");
+        write("app.js", "fetch('/api/status');");
+    }
+
+    ~TemporaryWebRoot() {
+        std::error_code ignored;
+        std::filesystem::remove_all(root_, ignored);
+    }
+
+    TemporaryWebRoot(const TemporaryWebRoot&) = delete;
+    TemporaryWebRoot& operator=(const TemporaryWebRoot&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return root_; }
+
+  private:
+    void write(const std::filesystem::path& filename, const std::string_view contents) const {
+        std::ofstream output{root_ / filename, std::ios::binary};
+        output << contents;
+    }
+
+    std::filesystem::path root_;
+};
 
 std::string request(const std::uint16_t port, const std::string& target) {
     asio::io_context io_context;
@@ -38,8 +75,9 @@ std::string request(const std::uint16_t port, const std::string& target) {
 
 } // namespace
 
-TEST_CASE("Status HTTP server exposes embedded page and immutable JSON snapshot") {
+TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {
     asio::io_context io_context;
+    const TemporaryWebRoot web_root;
     const auto snapshot = std::make_shared<steam_tunnel::StatusSnapshot>();
     snapshot->application_version = "0.2.0";
     snapshot->mode = "host";
@@ -52,14 +90,27 @@ TEST_CASE("Status HTTP server exposes embedded page and immutable JSON snapshot"
         .ping_ms = 31,
     });
     const auto server = std::make_shared<steam_tunnel::StatusHttpServer>(
-        io_context, [snapshot] { return snapshot; });
+        io_context, web_root.path(), [snapshot] { return snapshot; });
     const std::uint16_t port = server->start(0U);
     std::jthread io_thread{[&] { io_context.run(); }};
 
     const std::string page = request(port, "/");
     REQUIRE(page.starts_with("HTTP/1.1 200 OK"));
     REQUIRE(page.find("Steam P2P Tunnel") != std::string::npos);
-    REQUIRE(page.find("fetch('/api/status'") != std::string::npos);
+    REQUIRE(page.find("/styles.css") != std::string::npos);
+    REQUIRE(page.find("/app.js") != std::string::npos);
+    REQUIRE(page.find("script-src 'self'") != std::string::npos);
+    REQUIRE(page.find("'unsafe-inline'") == std::string::npos);
+
+    const std::string styles = request(port, "/styles.css");
+    REQUIRE(styles.starts_with("HTTP/1.1 200 OK"));
+    REQUIRE(styles.find("text/css; charset=utf-8") != std::string::npos);
+    REQUIRE(styles.find("body { color: white; }") != std::string::npos);
+
+    const std::string script = request(port, "/app.js");
+    REQUIRE(script.starts_with("HTTP/1.1 200 OK"));
+    REQUIRE(script.find("text/javascript; charset=utf-8") != std::string::npos);
+    REQUIRE(script.find("fetch('/api/status');") != std::string::npos);
 
     const std::string status = request(port, "/api/status");
     REQUIRE(status.starts_with("HTTP/1.1 200 OK"));
@@ -76,8 +127,11 @@ TEST_CASE("Status HTTP server exposes embedded page and immutable JSON snapshot"
 
 TEST_CASE("Status HTTP server reports unavailable snapshot without dereferencing it") {
     asio::io_context io_context;
-    const auto server = std::make_shared<steam_tunnel::StatusHttpServer>(
-        io_context, [] { return std::shared_ptr<const steam_tunnel::StatusSnapshot>{}; });
+    const TemporaryWebRoot web_root;
+    const auto server =
+        std::make_shared<steam_tunnel::StatusHttpServer>(io_context, web_root.path(), [] {
+            return std::shared_ptr<const steam_tunnel::StatusSnapshot>{};
+        });
     const std::uint16_t port = server->start(0U);
     std::jthread io_thread{[&] { io_context.run(); }};
 
@@ -86,4 +140,20 @@ TEST_CASE("Status HTTP server reports unavailable snapshot without dereferencing
 
     server->stop();
     io_context.stop();
+}
+
+TEST_CASE("Status HTTP server fails before binding when a web asset is missing") {
+    asio::io_context io_context;
+    const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path empty_root = std::filesystem::temp_directory_path() /
+                                             ("steam-tunnel-empty-web-" + std::to_string(suffix));
+    std::filesystem::create_directory(empty_root);
+    const auto server = std::make_shared<steam_tunnel::StatusHttpServer>(
+        io_context, empty_root, [] { return std::make_shared<steam_tunnel::StatusSnapshot>(); });
+
+    REQUIRE_THROWS_AS(server->start(0U), steam_tunnel::StatusHttpServerError);
+    REQUIRE_FALSE(server->running());
+
+    std::error_code ignored;
+    std::filesystem::remove_all(empty_root, ignored);
 }
