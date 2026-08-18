@@ -32,6 +32,7 @@ add_library(steam_tunnel_core STATIC
     src/runtime_paths.cpp
     src/session_nonce.cpp
     src/status_snapshot.cpp
+    src/status_http_server.cpp
     src/tcp_connector.cpp
     src/tcp_server.cpp
     src/tunnel_protocol.cpp
@@ -157,6 +158,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/tunnel_protocol_tests.cpp
     )
     add_executable(steam_tunnel_integration_tests
+        tests/status_http_server_tests.cpp
         tests/tcp_tests.cpp
         tests/tunnel_session_tests.cpp
     )

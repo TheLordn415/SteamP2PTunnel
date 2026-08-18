@@ -1,0 +1,63 @@
+#pragma once
+
+#include "steam_tunnel/status_snapshot.hpp"
+
+#include <asio/io_context.hpp>
+#include <asio/ip/tcp.hpp>
+#include <asio/strand.hpp>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+
+namespace steam_tunnel {
+
+/** @brief Reports local status HTTP listener configuration or bind failures. */
+class StatusHttpServerError final : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+};
+
+/** @brief Serves an embedded status page and immutable JSON snapshots on loopback. */
+class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpServer> {
+  public:
+    using SnapshotProvider = std::function<std::shared_ptr<const StatusSnapshot>()>;
+
+    /**
+     * @brief Constructs an inactive loopback server.
+     * @param io_context I/O context that owns all listener and connection operations.
+     * @param snapshot_provider Thread-safe provider that returns the latest immutable snapshot.
+     */
+    StatusHttpServer(asio::io_context& io_context, SnapshotProvider snapshot_provider);
+
+    /**
+     * @brief Binds 127.0.0.1 and begins accepting HTTP connections.
+     * @param port Requested port, or zero to select an ephemeral port.
+     * @return Selected local port.
+     * @throws StatusHttpServerError if the listener cannot be started.
+     * @note The object must be owned by std::shared_ptr before this method is called.
+     */
+    [[nodiscard]] std::uint16_t start(std::uint16_t port);
+
+    /** @brief Cancels pending accepts and closes the listener. */
+    void stop() noexcept;
+
+    /** @brief Returns the selected port, or zero while inactive. */
+    [[nodiscard]] std::uint16_t port() const noexcept;
+
+    /** @brief Returns true while the accept loop is active. */
+    [[nodiscard]] bool running() const noexcept;
+
+  private:
+    void accept_next();
+
+    asio::strand<asio::io_context::executor_type> strand_;
+    asio::ip::tcp::acceptor acceptor_;
+    SnapshotProvider snapshot_provider_;
+    std::atomic_uint16_t selected_port_{};
+    std::atomic_bool running_{};
+};
+
+} // namespace steam_tunnel
