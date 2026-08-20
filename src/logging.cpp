@@ -66,7 +66,7 @@ void initialize_logging(const std::string_view level, const std::filesystem::pat
         log_directory / ("steam-tunnel-" + current_date() + ".log");
     std::vector<spdlog::sink_ptr> sinks;
     sinks.push_back(std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
-    sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_path.string(), true));
+    sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_path.string(), false));
 
     auto logger = std::make_shared<spdlog::logger>("steam-tunnel", sinks.begin(), sinks.end());
     logger->set_level(parse_level(level));
