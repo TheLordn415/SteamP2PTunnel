@@ -75,7 +75,7 @@ TEST_CASE("Client session emits a validated peer handshake before local TCP conn
     REQUIRE_FALSE(sent_messages.empty());
     const steam_tunnel::Frame handshake =
         steam_tunnel::TunnelProtocol::deserialize(sent_messages.front());
-    constexpr steam_tunnel::SemanticVersion expected_version{0, 4, 1};
+    constexpr steam_tunnel::SemanticVersion expected_version{0, 4, 2};
     REQUIRE(handshake.type == steam_tunnel::FrameType::session_open);
     REQUIRE(steam_tunnel::TunnelProtocol::parse_session_open(handshake).application_version ==
             expected_version);
