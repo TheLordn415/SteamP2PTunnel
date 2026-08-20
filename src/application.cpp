@@ -8,6 +8,7 @@
 #include "steam_tunnel/session_event_logger.hpp"
 #include "steam_tunnel/session_nonce.hpp"
 #include "steam_tunnel/status_http_server.hpp"
+#include "steam_tunnel/status_page_opener.hpp"
 #include "steam_tunnel/status_snapshot.hpp"
 #include "steam_tunnel/steam_runtime.hpp"
 #include "steam_tunnel/steam_transport.hpp"
@@ -288,6 +289,45 @@ class Application::Impl final {
         spdlog::info("Local status page: http://127.0.0.1:{}/", selected_port);
     }
 
+    void schedule_status_page_open() noexcept {
+        if (!config_.status_page_enabled || !config_.auto_open_status_page ||
+            !status_http_server_ || !status_http_server_->running() ||
+            status_page_opener_.attempted()) {
+            return;
+        }
+        status_page_open_pending_ = true;
+    }
+
+    void drain_status_page_open_request() {
+        if (!status_page_open_pending_) {
+            return;
+        }
+        status_page_open_pending_ = false;
+
+        if (!status_http_server_ || !status_http_server_->running()) {
+            spdlog::warn("Could not open the local status page because its HTTP server stopped");
+            return;
+        }
+
+        try {
+            const StatusPageOpenResult result =
+                status_page_opener_.open_once(status_http_server_->port());
+            if (!result.attempted) {
+                return;
+            }
+            if (result.opened) {
+                spdlog::info("Opened local status page in the default browser: {}", result.url);
+            } else {
+                spdlog::warn("Could not open local status page {} in the default browser "
+                             "(ShellExecuteW error {})",
+                             result.url, result.error_code);
+            }
+        } catch (const std::exception& error) {
+            spdlog::warn("Could not open the local status page in the default browser: {}",
+                         error.what());
+        }
+    }
+
     std::string cached_nickname(const std::uint64_t steam_id) {
         const auto now = std::chrono::steady_clock::now();
         CachedNickname& entry = nickname_cache_[steam_id];
@@ -562,6 +602,8 @@ class Application::Impl final {
                 std::cout << "Lobby created: " << lobby_id << '\n' << "Waiting for clients...\n";
                 spdlog::info("Lobby {} created for up to {} clients", lobby_id,
                              config_.max_clients);
+                publish_status_snapshot();
+                schedule_status_page_open();
                 if (!lobby_manager_->invite_friends()) {
                     spdlog::warn("Steam Overlay invitation dialog was not opened");
                 }
@@ -623,6 +665,8 @@ class Application::Impl final {
                     client_lobby_id_ = joined_lobby;
                     spdlog::info("Lobby {} metadata validated; Host Steam user {}", joined_lobby,
                                  steam_runtime_->user_label(client_host_id_));
+                    publish_status_snapshot();
+                    schedule_status_page_open();
                     reset_pop_fallback();
                     start_client_connection();
                 } catch (const std::exception& exception) {
@@ -1209,6 +1253,7 @@ class Application::Impl final {
             if (stop_requested_) {
                 break;
             }
+            drain_status_page_open_request();
             drain_kick_requests();
             drain_transport_close_requests();
             drain_client_ready_requests();
@@ -1314,6 +1359,8 @@ class Application::Impl final {
     std::unique_ptr<ConsoleSignalGuard> signal_guard_;
     std::shared_ptr<ClientListeners> client_listeners_;
     std::shared_ptr<StatusHttpServer> status_http_server_;
+    StatusPageOpener status_page_opener_;
+    bool status_page_open_pending_{};
     std::unordered_map<HSteamNetConnection, std::shared_ptr<TunnelSession>> sessions_;
     std::unordered_map<std::uint64_t, CachedNickname> nickname_cache_;
     std::unordered_set<std::uint64_t> kicked_members_;

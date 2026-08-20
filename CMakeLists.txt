@@ -36,6 +36,7 @@ add_library(steam_tunnel_core STATIC
     src/session_nonce.cpp
     src/status_snapshot.cpp
     src/status_http_server.cpp
+    src/status_page_opener.cpp
     src/tcp_connector.cpp
     src/tcp_server.cpp
     src/tunnel_protocol.cpp
@@ -55,6 +56,7 @@ target_link_libraries(steam_tunnel_core
         CLI11::CLI11
         bcrypt
         nlohmann_json::nlohmann_json
+        shell32
         spdlog::spdlog
 )
 target_compile_definitions(steam_tunnel_core
@@ -164,6 +166,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/session_event_logger_tests.cpp
         tests/session_nonce_tests.cpp
         tests/status_snapshot_tests.cpp
+        tests/status_page_opener_tests.cpp
         tests/steam_transport_tests.cpp
         tests/tunnel_protocol_tests.cpp
     )

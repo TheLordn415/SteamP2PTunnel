@@ -43,6 +43,7 @@ struct AppConfig {
     std::uint64_t send_queue_limit_bytes{4ULL * 1024ULL * 1024ULL};
     bool status_page_enabled{true};
     std::uint16_t status_page_port{8080};
+    bool auto_open_status_page{true};
     std::string log_level{"info"};
 };
 

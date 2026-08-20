@@ -16,7 +16,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::array<std::string_view, 17> allowed_keys{
+constexpr std::array<std::string_view, 18> allowed_keys{
     "steam_app_id",
     "expected_project_id",
     "lobby_type",
@@ -34,6 +34,7 @@ constexpr std::array<std::string_view, 17> allowed_keys{
     "send_queue_limit_bytes",
     "status_page_enabled",
     "status_page_port",
+    "auto_open_status_page",
 };
 
 bool is_allowed_key(const std::string_view key) {
@@ -127,6 +128,7 @@ Json default_config_json() {
         {"send_queue_limit_bytes", config.send_queue_limit_bytes},
         {"status_page_enabled", config.status_page_enabled},
         {"status_page_port", config.status_page_port},
+        {"auto_open_status_page", config.auto_open_status_page},
         {"log_level", config.log_level},
     };
 }
@@ -212,6 +214,8 @@ AppConfig parse_config(const std::string_view text) {
     config.status_page_enabled =
         read_bool(object, "status_page_enabled", config.status_page_enabled);
     config.status_page_port = read_unsigned(object, "status_page_port", config.status_page_port);
+    config.auto_open_status_page =
+        read_bool(object, "auto_open_status_page", config.auto_open_status_page);
     config.log_level = read_string(object, "log_level", std::move(config.log_level));
 
     validate_config(config);

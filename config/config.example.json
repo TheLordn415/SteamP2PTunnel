@@ -16,5 +16,6 @@
   "send_queue_limit_bytes": 4194304,
   "status_page_enabled": true,
   "status_page_port": 8080,
+  "auto_open_status_page": true,
   "log_level": "info"
 }

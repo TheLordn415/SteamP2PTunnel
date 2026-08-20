@@ -19,6 +19,7 @@ TEST_CASE("Missing configuration fields use safe defaults") {
     REQUIRE(config.pop_fallback_attempts == 3U);
     REQUIRE(config.status_page_enabled);
     REQUIRE(config.status_page_port == 8080U);
+    REQUIRE(config.auto_open_status_page);
     REQUIRE(config.connection_type == steam_tunnel::ConnectionType::tcp);
 }
 
@@ -49,6 +50,17 @@ TEST_CASE("Local status page can be disabled or moved to another port") {
     REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"status_page_enabled":"yes"})"),
                       steam_tunnel::ConfigError);
     REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"status_page_port":0})"),
+                      steam_tunnel::ConfigError);
+}
+
+TEST_CASE("Automatic status page opening is a strict boolean and defaults to enabled") {
+    REQUIRE(steam_tunnel::parse_config("{}").auto_open_status_page);
+    REQUIRE(steam_tunnel::parse_config(R"({"auto_open_status_page":true})").auto_open_status_page);
+    REQUIRE_FALSE(
+        steam_tunnel::parse_config(R"({"auto_open_status_page":false})").auto_open_status_page);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"auto_open_status_page":"yes"})"),
+                      steam_tunnel::ConfigError);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"auto_open_status_page":1})"),
                       steam_tunnel::ConfigError);
 }
 
@@ -109,7 +121,7 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     std::ostringstream before;
     before << before_input.rdbuf();
     const nlohmann::json document = nlohmann::json::parse(before.str());
-    REQUIRE(document.size() == 18U);
+    REQUIRE(document.size() == 19U);
     REQUIRE(document.contains("steam_app_id"));
     REQUIRE(document.contains("expected_project_id"));
     REQUIRE(document.contains("lobby_type"));
@@ -127,6 +139,7 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     REQUIRE(document.contains("send_queue_limit_bytes"));
     REQUIRE(document.contains("status_page_enabled"));
     REQUIRE(document.contains("status_page_port"));
+    REQUIRE(document.at("auto_open_status_page") == true);
     REQUIRE(document.contains("log_level"));
     steam_tunnel::create_default_config_if_missing(path);
     std::ifstream after_input{path, std::ios::binary};
