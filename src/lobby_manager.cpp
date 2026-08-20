@@ -39,6 +39,53 @@ template <typename Integer> Integer parse_integer(const std::string& text, const
 
 } // namespace
 
+std::string_view
+lobby_membership_change_name(const LobbyMembershipChange change) noexcept {
+    switch (change) {
+    case LobbyMembershipChange::entered:
+        return "entered";
+    case LobbyMembershipChange::left:
+        return "left";
+    case LobbyMembershipChange::disconnected:
+        return "disconnected";
+    case LobbyMembershipChange::kicked:
+        return "kicked";
+    case LobbyMembershipChange::banned:
+        return "banned";
+    }
+    return "unknown";
+}
+
+std::optional<LobbyMembershipChange>
+classify_lobby_membership_change(const std::uint32_t state_change_flags) noexcept {
+    if ((state_change_flags & k_EChatMemberStateChangeBanned) != 0U) {
+        return LobbyMembershipChange::banned;
+    }
+    if ((state_change_flags & k_EChatMemberStateChangeKicked) != 0U) {
+        return LobbyMembershipChange::kicked;
+    }
+    if ((state_change_flags & k_EChatMemberStateChangeDisconnected) != 0U) {
+        return LobbyMembershipChange::disconnected;
+    }
+    if ((state_change_flags & k_EChatMemberStateChangeLeft) != 0U) {
+        return LobbyMembershipChange::left;
+    }
+    if ((state_change_flags & k_EChatMemberStateChangeEntered) != 0U) {
+        return LobbyMembershipChange::entered;
+    }
+    return std::nullopt;
+}
+
+bool is_lobby_departure(const LobbyMembershipChange change) noexcept {
+    return change != LobbyMembershipChange::entered;
+}
+
+bool invalidates_local_lobby(const LobbyMembershipEvent& event,
+                             const std::uint64_t local_steam_id) noexcept {
+    return local_steam_id != 0U && event.steam_id == local_steam_id &&
+           is_lobby_departure(event.change);
+}
+
 std::string make_lobby_kick_message(const std::uint64_t steam_id) {
     if (steam_id == 0U) {
         throw std::invalid_argument("Kick target SteamID must be nonzero");
@@ -274,15 +321,26 @@ void LobbyManager::on_lobby_entered(LobbyEnter_t* event, const bool io_failure) 
 }
 
 void LobbyManager::on_lobby_chat_updated(LobbyChatUpdate_t* event) {
-    if (event == nullptr || event->m_ulSteamIDLobby != lobby_id_ || !membership_handler_) {
+    if (event == nullptr || event->m_ulSteamIDLobby != lobby_id_) {
         return;
     }
-    const bool joined = (event->m_rgfChatMemberStateChange & k_EChatMemberStateChangeEntered) != 0U;
-    const bool left = (event->m_rgfChatMemberStateChange &
-                       (k_EChatMemberStateChangeLeft | k_EChatMemberStateChangeDisconnected |
-                        k_EChatMemberStateChangeKicked | k_EChatMemberStateChangeBanned)) != 0U;
-    if (joined || left) {
-        membership_handler_(event->m_ulSteamIDUserChanged, joined && !left);
+    const std::optional<LobbyMembershipChange> change =
+        classify_lobby_membership_change(event->m_rgfChatMemberStateChange);
+    if (!change) {
+        return;
+    }
+
+    const LobbyMembershipEvent membership_event{
+        .lobby_id = event->m_ulSteamIDLobby,
+        .steam_id = event->m_ulSteamIDUserChanged,
+        .change = *change,
+    };
+    const std::uint64_t local_steam_id = SteamUser()->GetSteamID().ConvertToUint64();
+    if (invalidates_local_lobby(membership_event, local_steam_id)) {
+        lobby_id_ = 0U;
+    }
+    if (membership_handler_) {
+        membership_handler_(membership_event);
     }
 }
 

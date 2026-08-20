@@ -95,3 +95,48 @@ TEST_CASE("Lobby kick parser rejects malformed and unrelated messages") {
 TEST_CASE("Lobby kick encoder rejects a zero SteamID") {
     REQUIRE_THROWS_AS(steam_tunnel::make_lobby_kick_message(0U), std::invalid_argument);
 }
+
+TEST_CASE("Lobby membership flags preserve removal priority") {
+    using steam_tunnel::LobbyMembershipChange;
+
+    REQUIRE(steam_tunnel::classify_lobby_membership_change(k_EChatMemberStateChangeEntered) ==
+            LobbyMembershipChange::entered);
+    REQUIRE(steam_tunnel::classify_lobby_membership_change(k_EChatMemberStateChangeLeft) ==
+            LobbyMembershipChange::left);
+    REQUIRE(steam_tunnel::classify_lobby_membership_change(k_EChatMemberStateChangeDisconnected) ==
+            LobbyMembershipChange::disconnected);
+    REQUIRE(steam_tunnel::classify_lobby_membership_change(k_EChatMemberStateChangeKicked) ==
+            LobbyMembershipChange::kicked);
+    REQUIRE(steam_tunnel::classify_lobby_membership_change(k_EChatMemberStateChangeBanned) ==
+            LobbyMembershipChange::banned);
+
+    const std::uint32_t every_flag =
+        k_EChatMemberStateChangeEntered | k_EChatMemberStateChangeLeft |
+        k_EChatMemberStateChangeDisconnected | k_EChatMemberStateChangeKicked |
+        k_EChatMemberStateChangeBanned;
+    REQUIRE(steam_tunnel::classify_lobby_membership_change(every_flag) ==
+            LobbyMembershipChange::banned);
+    REQUIRE_FALSE(steam_tunnel::classify_lobby_membership_change(0U));
+}
+
+TEST_CASE("Only a local departure invalidates the active Lobby") {
+    constexpr std::uint64_t local_steam_id = 76561198000000000ULL;
+    constexpr std::uint64_t remote_steam_id = 76561198000000001ULL;
+    constexpr std::uint64_t lobby_id = 109775241234567890ULL;
+
+    REQUIRE(steam_tunnel::invalidates_local_lobby(
+        {.lobby_id = lobby_id,
+         .steam_id = local_steam_id,
+         .change = steam_tunnel::LobbyMembershipChange::disconnected},
+        local_steam_id));
+    REQUIRE_FALSE(steam_tunnel::invalidates_local_lobby(
+        {.lobby_id = lobby_id,
+         .steam_id = local_steam_id,
+         .change = steam_tunnel::LobbyMembershipChange::entered},
+        local_steam_id));
+    REQUIRE_FALSE(steam_tunnel::invalidates_local_lobby(
+        {.lobby_id = lobby_id,
+         .steam_id = remote_steam_id,
+         .change = steam_tunnel::LobbyMembershipChange::left},
+        local_steam_id));
+}

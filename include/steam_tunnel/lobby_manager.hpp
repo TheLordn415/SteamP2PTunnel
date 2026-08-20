@@ -30,6 +30,37 @@ struct MetadataValidationResult {
     std::string error;
 };
 
+/** @brief Semantic Lobby membership transition decoded from Steam callback flags. */
+enum class LobbyMembershipChange : std::uint8_t {
+    entered,
+    left,
+    disconnected,
+    kicked,
+    banned,
+};
+
+/** @brief One membership transition associated with the active Lobby. */
+struct LobbyMembershipEvent {
+    std::uint64_t lobby_id{};
+    std::uint64_t steam_id{};
+    LobbyMembershipChange change{LobbyMembershipChange::entered};
+};
+
+/** @brief Returns the stable diagnostic name of a membership transition. */
+[[nodiscard]] std::string_view
+lobby_membership_change_name(LobbyMembershipChange change) noexcept;
+
+/** @brief Decodes Steam membership flags with removal transitions taking priority. */
+[[nodiscard]] std::optional<LobbyMembershipChange>
+classify_lobby_membership_change(std::uint32_t state_change_flags) noexcept;
+
+/** @brief Returns true when the transition removes a user from the Lobby. */
+[[nodiscard]] bool is_lobby_departure(LobbyMembershipChange change) noexcept;
+
+/** @brief Returns true when an event invalidates the local active Lobby. */
+[[nodiscard]] bool invalidates_local_lobby(const LobbyMembershipEvent& event,
+                                           std::uint64_t local_steam_id) noexcept;
+
 /**
  * @brief Validates project identity, compatibility, nonce, owner, and capacity metadata.
  * @param actual Metadata read from the Lobby.
@@ -55,7 +86,7 @@ class LobbyError final : public std::runtime_error {
 class LobbyManager final {
   public:
     using CompletionHandler = std::function<void(std::uint64_t, std::string)>;
-    using MembershipHandler = std::function<void(std::uint64_t, bool)>;
+    using MembershipHandler = std::function<void(const LobbyMembershipEvent&)>;
     using KickHandler = std::function<void(std::uint64_t)>;
 
     LobbyManager();

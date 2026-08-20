@@ -214,11 +214,11 @@ class Application::Impl final {
             }
         });
         lobby_manager_->set_membership_handler(
-            [this](const std::uint64_t steam_id, const bool joined) {
-                spdlog::info("Lobby member {} {}", steam_runtime_->user_label(steam_id),
-                             joined ? "joined" : "left");
-                if (!joined) {
-                    close_session_for_member(steam_id);
+            [this](const LobbyMembershipEvent& event) {
+                spdlog::info("Lobby member {} {}", steam_runtime_->user_label(event.steam_id),
+                             lobby_membership_change_name(event.change));
+                if (is_lobby_departure(event.change)) {
+                    close_session_for_member(event.steam_id);
                 }
             });
         lobby_manager_->set_kick_handler([this](const std::uint64_t steam_id) {
