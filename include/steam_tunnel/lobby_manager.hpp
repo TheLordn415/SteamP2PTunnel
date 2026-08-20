@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -60,6 +61,23 @@ classify_lobby_membership_change(std::uint32_t state_change_flags) noexcept;
 /** @brief Returns true when an event invalidates the local active Lobby. */
 [[nodiscard]] bool invalidates_local_lobby(const LobbyMembershipEvent& event,
                                            std::uint64_t local_steam_id) noexcept;
+
+/** @brief Result of checking the local member and expected owner of an active Lobby. */
+enum class LobbyOwnershipStatus : std::uint8_t {
+    valid,
+    inactive,
+    local_user_missing,
+    owner_mismatch,
+};
+
+/** @brief Returns the stable diagnostic name of an ownership status. */
+[[nodiscard]] std::string_view lobby_ownership_status_name(LobbyOwnershipStatus status) noexcept;
+
+/** @brief Validates local membership and the expected owner against a Lobby snapshot. */
+[[nodiscard]] LobbyOwnershipStatus
+evaluate_lobby_ownership(std::uint64_t lobby_id, std::uint64_t local_steam_id,
+                         std::uint64_t expected_owner_id, std::uint64_t actual_owner_id,
+                         std::span<const std::uint64_t> members) noexcept;
 
 /**
  * @brief Validates project identity, compatibility, nonce, owner, and capacity metadata.

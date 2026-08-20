@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+
 namespace {
 
 steam_tunnel::LobbyMetadata valid_metadata() {
@@ -139,4 +141,27 @@ TEST_CASE("Only a local departure invalidates the active Lobby") {
          .steam_id = remote_steam_id,
          .change = steam_tunnel::LobbyMembershipChange::left},
         local_steam_id));
+}
+
+TEST_CASE("Lobby ownership requires the local member and expected owner") {
+    using steam_tunnel::LobbyOwnershipStatus;
+
+    constexpr std::uint64_t lobby_id = 109775241234567890ULL;
+    constexpr std::uint64_t local_steam_id = 76561198000000000ULL;
+    constexpr std::uint64_t host_steam_id = 76561198000000001ULL;
+    constexpr std::uint64_t replacement_owner_id = 76561198000000002ULL;
+    const std::array members{local_steam_id, host_steam_id};
+
+    REQUIRE(steam_tunnel::evaluate_lobby_ownership(lobby_id, local_steam_id, host_steam_id,
+                                                    host_steam_id, members) ==
+            LobbyOwnershipStatus::valid);
+    REQUIRE(steam_tunnel::evaluate_lobby_ownership(0U, local_steam_id, host_steam_id,
+                                                    host_steam_id, members) ==
+            LobbyOwnershipStatus::inactive);
+    REQUIRE(steam_tunnel::evaluate_lobby_ownership(lobby_id, replacement_owner_id, host_steam_id,
+                                                    host_steam_id, members) ==
+            LobbyOwnershipStatus::local_user_missing);
+    REQUIRE(steam_tunnel::evaluate_lobby_ownership(lobby_id, local_steam_id, host_steam_id,
+                                                    replacement_owner_id, members) ==
+            LobbyOwnershipStatus::owner_mismatch);
 }

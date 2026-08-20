@@ -86,6 +86,37 @@ bool invalidates_local_lobby(const LobbyMembershipEvent& event,
            is_lobby_departure(event.change);
 }
 
+std::string_view lobby_ownership_status_name(const LobbyOwnershipStatus status) noexcept {
+    switch (status) {
+    case LobbyOwnershipStatus::valid:
+        return "valid";
+    case LobbyOwnershipStatus::inactive:
+        return "inactive";
+    case LobbyOwnershipStatus::local_user_missing:
+        return "local_user_missing";
+    case LobbyOwnershipStatus::owner_mismatch:
+        return "owner_mismatch";
+    }
+    return "unknown";
+}
+
+LobbyOwnershipStatus
+evaluate_lobby_ownership(const std::uint64_t lobby_id, const std::uint64_t local_steam_id,
+                         const std::uint64_t expected_owner_id,
+                         const std::uint64_t actual_owner_id,
+                         const std::span<const std::uint64_t> members) noexcept {
+    if (lobby_id == 0U || local_steam_id == 0U || expected_owner_id == 0U) {
+        return LobbyOwnershipStatus::inactive;
+    }
+    if (std::ranges::find(members, local_steam_id) == members.end()) {
+        return LobbyOwnershipStatus::local_user_missing;
+    }
+    if (actual_owner_id != expected_owner_id) {
+        return LobbyOwnershipStatus::owner_mismatch;
+    }
+    return LobbyOwnershipStatus::valid;
+}
+
 std::string make_lobby_kick_message(const std::uint64_t steam_id) {
     if (steam_id == 0U) {
         throw std::invalid_argument("Kick target SteamID must be nonzero");
