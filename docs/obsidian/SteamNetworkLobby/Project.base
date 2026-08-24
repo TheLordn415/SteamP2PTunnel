@@ -1,0 +1,56 @@
+filters:
+  and:
+    - 'file.inFolder("Components") || file.basename == "Logging and Diagnostics"'
+    - 'file.ext == "md"'
+properties:
+  component:
+    displayName: Component
+  type:
+    displayName: Type
+  layer:
+    displayName: Layer
+  responsibility:
+    displayName: Responsibility
+  status:
+    displayName: Status
+  critical:
+    displayName: Critical
+views:
+  - type: table
+    name: "All Components"
+    order:
+      - component
+      - type
+      - layer
+      - responsibility
+      - status
+      - critical
+  - type: table
+    name: "By Layer"
+    groupBy:
+      property: layer
+      direction: ASC
+    order:
+      - component
+      - responsibility
+      - critical
+  - type: table
+    name: "Integrations"
+    filters:
+      and:
+        - 'type == "integration"'
+    order:
+      - component
+      - layer
+      - responsibility
+      - status
+  - type: table
+    name: "Core Components"
+    filters:
+      and:
+        - 'critical == true'
+    order:
+      - component
+      - layer
+      - responsibility
+
