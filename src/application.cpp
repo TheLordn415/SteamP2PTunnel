@@ -136,6 +136,9 @@ class Application::Impl final {
         }
         run_called_ = true;
         options_ = options;
+        role_ = options.command;
+        gui_mode_ = options.command == Command::gui;
+        config_path_ = resolve_runtime_paths(options.config_path).config;
 
         if (options.command == Command::version) {
             std::cout << "Steam P2P Tunnel " << application_version << '\n';
@@ -158,38 +161,52 @@ class Application::Impl final {
         spdlog::info("Starting Steam P2P Tunnel {}", application_version);
 
         try {
-            steam_runtime_ =
-                std::make_unique<SteamRuntime>(paths.steam_app_id, config_.steam_app_id);
-            spdlog::info("Steam AppID: {} (Spacewar)", steam_runtime_->app_id());
-            spdlog::info("Steam user: {}",
-                         steam_runtime_->user_label(steam_runtime_->current_user_id()));
-            spdlog::warn("This prototype runs in the Spacewar AppID 480 context");
-
-            if (options.command == Command::check_steam) {
-                std::cout << "Steam is available. AppID: " << steam_runtime_->app_id()
-                          << ", Steam user: "
-                          << steam_runtime_->user_label(steam_runtime_->current_user_id()) << '\n';
-                shutdown();
-                return 0;
+            if (gui_mode_) {
+                publish_status_snapshot();
+                start_status_page(paths.status_web_root);
             }
+            try {
+                initialize_steam();
+            } catch (const std::exception& error) {
+                if (!gui_mode_)
+                    throw;
+                last_error_code_ = "steam_unavailable";
+                last_error_detail_ = error.what();
+            }
+            if (steam_runtime_) {
+                spdlog::info("Steam AppID: {} (Spacewar)", steam_runtime_->app_id());
+                spdlog::info("Steam user: {}",
+                             steam_runtime_->user_label(steam_runtime_->current_user_id()));
+                spdlog::warn("This prototype runs in the Spacewar AppID 480 context");
 
-            lobby_manager_ = std::make_unique<LobbyManager>();
-            steam_transport_ = std::make_unique<SteamTransport>();
-            steam_transport_->set_queue_limit(effective_queue_limit(config_));
-            signal_guard_ = std::make_unique<ConsoleSignalGuard>(stop_requested_);
-            configure_callbacks();
+                if (options.command == Command::check_steam) {
+                    std::cout << "Steam is available. AppID: " << steam_runtime_->app_id()
+                              << ", Steam user: "
+                              << steam_runtime_->user_label(steam_runtime_->current_user_id())
+                              << '\n';
+                    shutdown();
+                    return 0;
+                }
+            }
+            if (!gui_mode_)
+                signal_guard_ = std::make_unique<ConsoleSignalGuard>(stop_requested_);
             publish_status_snapshot();
-            start_status_page(paths.status_web_root);
+            if (!gui_mode_)
+                start_status_page(paths.status_web_root);
             start_io_threads();
 
             if (options.command == Command::host) {
                 start_host();
             } else if (options.command == Command::client) {
                 start_client();
-            } else {
+            } else if (options.command != Command::gui) {
                 throw std::logic_error("Unsupported runtime command");
             }
 
+            if (gui_mode_) {
+                phase_ = "choose";
+                schedule_status_page_open();
+            }
             main_loop();
             const int result = exit_code_;
             shutdown();
@@ -220,33 +237,98 @@ class Application::Impl final {
         LobbyOwnershipStatus status{LobbyOwnershipStatus::inactive};
     };
 
+    void initialize_steam() {
+        if (steam_runtime_)
+            return;
+        const auto paths = resolve_runtime_paths(options_.config_path);
+        auto runtime = std::make_unique<SteamRuntime>(paths.steam_app_id, AppConfig::steam_app_id);
+        auto lobby = std::make_unique<LobbyManager>();
+        auto transport = std::make_unique<SteamTransport>();
+        transport->set_queue_limit(effective_queue_limit(config_));
+        steam_runtime_ = std::move(runtime);
+        lobby_manager_ = std::move(lobby);
+        steam_transport_ = std::move(transport);
+        configure_callbacks();
+        last_error_code_.clear();
+        last_error_detail_.clear();
+    }
+
+    void stop_session() {
+        // Drain cancellation handlers before reusing ports or destroying transport callbacks.
+        client_delivery_.store({});
+        if (client_listeners_)
+            client_listeners_->stop();
+        for (const auto& [connection, session] : sessions_) {
+            static_cast<void>(connection);
+            session->stop();
+        }
+        if (work_guard_)
+            work_guard_->reset();
+        io_threads_.clear();
+        work_guard_.reset();
+        sessions_.clear();
+        client_listeners_.reset();
+        if (steam_transport_)
+            steam_transport_->shutdown();
+        if (lobby_manager_)
+            lobby_manager_->leave_lobby();
+        {
+            std::scoped_lock lock{pending_close_mutex_};
+            pending_transport_closes_.clear();
+        }
+        {
+            std::scoped_lock lock{pending_ready_mutex_};
+            pending_client_ready_.clear();
+        }
+        {
+            std::scoped_lock lock{pending_kick_mutex_};
+            pending_kicks_.clear();
+        }
+        client_connection_ = k_HSteamNetConnection_Invalid;
+        client_lobby_id_ = 0;
+        client_host_id_ = 0;
+        client_reconnect_attempt_ = 0;
+        next_reconnect_.reset();
+        pop_fallback_active_ = false;
+        pop_discovery_deadline_.reset();
+        next_pop_attempt_.reset();
+        pop_candidates_.clear();
+        kicked_members_.clear();
+        join_in_progress_ = false;
+        role_ = Command::gui;
+        phase_ = "choose";
+        io_context_.restart();
+        if (!stop_requested_)
+            start_io_threads();
+    }
+
     void configure_callbacks() {
         steam_runtime_->set_lobby_join_handler([this](const std::uint64_t lobby_id) {
-            if (options_.command == Command::client) {
+            if (gui_mode_ && (role_ == Command::host || (lobby_manager_->lobby_id() != 0U &&
+                                                         lobby_manager_->lobby_id() != lobby_id))) {
+                pending_invite_ = lobby_id;
+            } else if (role_ == Command::client || gui_mode_) {
+                role_ = Command::client;
                 request_client_join(lobby_id);
             }
         });
-        lobby_manager_->set_membership_handler(
-            [this](const LobbyMembershipEvent& event) {
-                spdlog::info("Lobby member {} {}", steam_runtime_->user_label(event.steam_id),
-                             lobby_membership_change_name(event.change));
-                if (!is_lobby_departure(event.change)) {
-                    return;
-                }
-                if (event.steam_id == steam_runtime_->current_user_id()) {
-                    const std::string role =
-                        options_.command == Command::host ? "Host" : "Client";
-                    fail("Local " + role + " left Steam Lobby " +
-                         std::to_string(event.lobby_id) + " (" +
-                         std::string{lobby_membership_change_name(event.change)} +
-                         "); ownership may have migrated and the tunnel must be restarted");
-                    return;
-                }
-                close_session_for_member(event.steam_id);
-            });
+        lobby_manager_->set_membership_handler([this](const LobbyMembershipEvent& event) {
+            spdlog::info("Lobby member {} {}", steam_runtime_->user_label(event.steam_id),
+                         lobby_membership_change_name(event.change));
+            if (!is_lobby_departure(event.change)) {
+                return;
+            }
+            if (event.steam_id == steam_runtime_->current_user_id()) {
+                const std::string role = role_ == Command::host ? "Host" : "Client";
+                fail("Local " + role + " left Steam Lobby " + std::to_string(event.lobby_id) +
+                     " (" + std::string{lobby_membership_change_name(event.change)} +
+                     "); ownership may have migrated and the tunnel must be restarted");
+                return;
+            }
+            close_session_for_member(event.steam_id);
+        });
         lobby_manager_->set_kick_handler([this](const std::uint64_t steam_id) {
-            if (options_.command != Command::client ||
-                steam_id != steam_runtime_->current_user_id()) {
+            if (role_ != Command::client || steam_id != steam_runtime_->current_user_id()) {
                 return;
             }
             spdlog::warn("Lobby owner removed the local Steam user from the session");
@@ -277,21 +359,23 @@ class Application::Impl final {
     }
 
     void start_status_page(const std::filesystem::path& web_root) {
-        if (!config_.status_page_enabled) {
+        if (!config_.status_page_enabled && !gui_mode_) {
             spdlog::info("Local status page is disabled");
             return;
         }
         status_http_server_ = std::make_shared<StatusHttpServer>(
-            io_context_, web_root,
+            http_io_context_, web_root,
             [this] { return status_snapshot_.load(std::memory_order_acquire); },
             [this](const std::uint64_t steam_id) { return enqueue_kick_request(steam_id); });
         const std::uint16_t selected_port = status_http_server_->start(config_.status_page_port);
+        http_work_guard_.emplace(asio::make_work_guard(http_io_context_));
+        http_thread_ = std::jthread{[this] { http_io_context_.run(); }};
         std::cout << "Status page: http://127.0.0.1:" << selected_port << "/\n";
         spdlog::info("Local status page: http://127.0.0.1:{}/", selected_port);
     }
 
     void schedule_status_page_open() noexcept {
-        if (!config_.status_page_enabled || !config_.auto_open_status_page ||
+        if ((!config_.status_page_enabled && !gui_mode_) || !config_.auto_open_status_page ||
             !status_http_server_ || !status_http_server_->running() ||
             status_page_opener_.attempted()) {
             return;
@@ -344,8 +428,7 @@ class Application::Impl final {
         if (!steam_runtime_) {
             return 0U;
         }
-        return options_.command == Command::host ? steam_runtime_->current_user_id()
-                                                  : client_host_id_;
+        return role_ == Command::host ? steam_runtime_->current_user_id() : client_host_id_;
     }
 
     [[nodiscard]] LobbyHealth inspect_lobby_health() const {
@@ -356,18 +439,18 @@ class Application::Impl final {
             health.actual_owner_id = lobby_manager_->owner_id();
             health.members = lobby_manager_->members();
         }
-        health.status = evaluate_lobby_ownership(
-            health.lobby_id, steam_runtime_->current_user_id(), health.expected_owner_id,
-            health.actual_owner_id, health.members);
+        health.status = evaluate_lobby_ownership(health.lobby_id, steam_runtime_->current_user_id(),
+                                                 health.expected_owner_id, health.actual_owner_id,
+                                                 health.members);
         return health;
     }
 
     [[nodiscard]] static std::string lobby_health_failure(const std::string_view context,
                                                           const LobbyHealth& health) {
-        return std::string{context} + " for Steam Lobby " + std::to_string(health.lobby_id) +
-               ": " + std::string{lobby_ownership_status_name(health.status)} +
-               ", expected owner " + std::to_string(health.expected_owner_id) +
-               ", actual owner " + std::to_string(health.actual_owner_id);
+        return std::string{context} + " for Steam Lobby " + std::to_string(health.lobby_id) + ": " +
+               std::string{lobby_ownership_status_name(health.status)} + ", expected owner " +
+               std::to_string(health.expected_owner_id) + ", actual owner " +
+               std::to_string(health.actual_owner_id);
     }
 
     [[nodiscard]] bool ensure_client_lobby_valid(const std::string_view context) {
@@ -375,8 +458,7 @@ class Application::Impl final {
             return false;
         }
         const LobbyHealth health = inspect_lobby_health();
-        if (health.lobby_id != client_lobby_id_ ||
-            health.status != LobbyOwnershipStatus::valid) {
+        if (health.lobby_id != client_lobby_id_ || health.status != LobbyOwnershipStatus::valid) {
             fail(lobby_health_failure(context, health));
             return false;
         }
@@ -419,7 +501,7 @@ class Application::Impl final {
             return "joining";
         }
         if (lobby_id == 0U) {
-            return options_.command == Command::host ? "creating_lobby" : "waiting_for_lobby";
+            return role_ == Command::host ? "creating_lobby" : "waiting_for_lobby";
         }
         if (std::ranges::any_of(sessions_, [](const auto& item) {
                 return item.second->state() == SessionState::active;
@@ -429,15 +511,24 @@ class Application::Impl final {
         if (!sessions_.empty()) {
             return "connected";
         }
-        if (options_.command == Command::client && client_host_id_ != 0U) {
+        if (role_ == Command::client && client_host_id_ != 0U) {
             return "connecting";
         }
         return "waiting";
     }
 
     void publish_status_snapshot() {
-        if (!config_.status_page_enabled || !steam_runtime_ || !lobby_manager_ ||
-            !steam_transport_) {
+        if (!config_.status_page_enabled && !gui_mode_)
+            return;
+        if (!steam_runtime_ || !lobby_manager_ || !steam_transport_) {
+            StatusSnapshot snapshot;
+            snapshot.application_version = application_version;
+            snapshot.mode = "idle";
+            snapshot.phase = phase_;
+            snapshot.error_code = last_error_code_;
+            snapshot.error_detail = last_error_detail_;
+            status_snapshot_.store(std::make_shared<const StatusSnapshot>(std::move(snapshot)));
+            next_status_snapshot_ = std::chrono::steady_clock::now() + status_snapshot_interval;
             return;
         }
 
@@ -455,13 +546,21 @@ class Application::Impl final {
 
         StatusSnapshot snapshot{
             .application_version = std::string{application_version},
-            .mode = options_.command == Command::host ? "host" : "client",
+            .mode = role_ == Command::host     ? "host"
+                    : role_ == Command::client ? "client"
+                                               : "idle",
             .tunnel_type = std::string{connection_type_name(config_.connection_type)},
             .lobby_id = lobby_id,
             .session_status = current_session_status(lobby_id),
             .local_steam_id = local_steam_id,
             .local_nickname = cached_nickname(local_steam_id),
         };
+        snapshot.phase = phase_;
+        snapshot.error_code = last_error_code_;
+        snapshot.error_detail = last_error_detail_;
+        snapshot.pending_lobby_id = pending_invite_;
+        snapshot.local_port = client_listeners_ ? client_listeners_->port() : 0U;
+        snapshot.busy = join_in_progress_ || lobby_manager_->busy();
         snapshot.players.reserve(displayed_members.size());
 
         for (const std::uint64_t steam_id : displayed_members) {
@@ -471,11 +570,10 @@ class Application::Impl final {
                 .nickname = cached_nickname(steam_id),
                 .lobby_member = lobby_member,
                 .host = owner_id != 0U && steam_id == owner_id,
-                .connection_state =
-                    steam_id == local_steam_id
-                        ? (lobby_member ? PlayerConnectionState::connected
-                                        : PlayerConnectionState::disconnected)
-                        : PlayerConnectionState::lobby_only,
+                .connection_state = steam_id == local_steam_id
+                                        ? (lobby_member ? PlayerConnectionState::connected
+                                                        : PlayerConnectionState::disconnected)
+                                        : PlayerConnectionState::lobby_only,
                 .tcp_state = supports_tcp(config_.connection_type) ? "idle" : "disabled",
                 .udp_state = supports_udp(config_.connection_type) ? "idle" : "disabled",
             };
@@ -500,7 +598,7 @@ class Application::Impl final {
                 player.udp_dropped_datagrams = traffic.udp_dropped_datagrams;
                 player.bytes_sent = player.tcp_bytes_sent + player.udp_bytes_sent;
                 player.bytes_received = player.tcp_bytes_received + player.udp_bytes_received;
-            } else if (options_.command == Command::client && steam_id == client_host_id_) {
+            } else if (role_ == Command::client && steam_id == client_host_id_) {
                 connection = client_connection_;
                 if (connection != k_HSteamNetConnection_Invalid) {
                     player.connection_state = PlayerConnectionState::connecting;
@@ -549,13 +647,14 @@ class Application::Impl final {
     }
 
     void poll_status_snapshot() {
-        if (config_.status_page_enabled &&
+        if ((config_.status_page_enabled || gui_mode_) &&
             std::chrono::steady_clock::now() >= next_status_snapshot_) {
             publish_status_snapshot();
         }
     }
 
     void start_host() {
+        phase_ = "creating";
         session_nonce_ = generate_session_nonce();
         const LobbyMetadata metadata{
             .project_id = config_.expected_project_id,
@@ -574,8 +673,7 @@ class Application::Impl final {
                 std::ranges::find(health.members, remote_id) != health.members.end();
             const bool authorized = health.status == LobbyOwnershipStatus::valid &&
                                     remote_id != steam_runtime_->current_user_id() &&
-                                    remote_is_member &&
-                                    !kicked_members_.contains(remote_id) &&
+                                    remote_is_member && !kicked_members_.contains(remote_id) &&
                                     steam_transport_->connection_count() < config_.max_clients;
             spdlog::info("P2P request from Steam user {}: {}",
                          steam_runtime_->user_label(remote_id),
@@ -589,8 +687,7 @@ class Application::Impl final {
                   << "Steam user: " << steam_runtime_->user_label(steam_runtime_->current_user_id())
                   << '\n'
                   << "Target endpoint (" << connection_type_name(config_.connection_type)
-                  << "): " << config_.target_host << ':' << config_.target_port
-                  << '\n';
+                  << "): " << config_.target_host << ':' << config_.target_port << '\n';
 
         lobby_manager_->create_lobby(metadata, [this](const std::uint64_t lobby_id,
                                                       std::string error) {
@@ -603,6 +700,7 @@ class Application::Impl final {
                 std::cout << "Lobby created: " << lobby_id << '\n' << "Waiting for clients...\n";
                 spdlog::info("Lobby {} created for up to {} clients", lobby_id,
                              config_.max_clients);
+                phase_ = "lobby";
                 publish_status_snapshot();
                 schedule_status_page_open();
                 if (!lobby_manager_->invite_friends()) {
@@ -615,13 +713,14 @@ class Application::Impl final {
     }
 
     void start_client() {
+        phase_ = "client";
         std::cout << "Steam P2P Tunnel " << application_version << '\n'
                   << "Mode: Client\n"
                   << "Steam AppID: " << config_.steam_app_id << " (Spacewar)\n"
                   << "Waiting for a Steam invitation or Lobby ID...\n";
         if (options_.lobby_id) {
             request_client_join(*options_.lobby_id);
-        } else {
+        } else if (!gui_mode_) {
             prompt_for_lobby_id();
         }
     }
@@ -631,6 +730,7 @@ class Application::Impl final {
             return;
         }
         join_in_progress_ = true;
+        phase_ = "joining";
         lobby_input_.clear();
         spdlog::info("Joining Lobby {}", lobby_id);
         lobby_manager_->join_lobby(
@@ -666,6 +766,7 @@ class Application::Impl final {
                     client_lobby_id_ = joined_lobby;
                     spdlog::info("Lobby {} metadata validated; Host Steam user {}", joined_lobby,
                                  steam_runtime_->user_label(client_host_id_));
+                    phase_ = "lobby";
                     publish_status_snapshot();
                     schedule_status_page_open();
                     reset_pop_fallback();
@@ -715,7 +816,7 @@ class Application::Impl final {
                 event.connection, remote_label, steam_connection_state_name(event.old_state),
                 steam_connection_state_name(event.state), pop_label(event.relay_pop),
                 pop_label(event.remote_pop));
-            if (options_.command == Command::host) {
+            if (role_ == Command::host) {
                 create_host_session(event.connection, event.remote_steam_id);
             } else if (event.connection == client_connection_ &&
                        event.remote_steam_id == client_host_id_) {
@@ -773,8 +874,7 @@ class Application::Impl final {
         const std::string remote_label = steam_runtime_->user_label(remote_steam_id);
         auto session = std::make_shared<TunnelSession>(
             io_context_, make_session_options(role, remote_steam_id),
-            [this, connection](const std::span<const std::byte> wire,
-                               const DeliveryMode mode) {
+            [this, connection](const std::span<const std::byte> wire, const DeliveryMode mode) {
                 return steam_transport_->send(connection, wire, mode);
             },
             [this, connection] { return steam_transport_->pending_reliable_bytes(connection); },
@@ -791,17 +891,16 @@ class Application::Impl final {
                 const std::string_view reason) mutable {
                 event_logger.log(state, event_kind, reason);
             },
-            role == SessionRole::client
-                ? TunnelSession::ReadyHandler{[this, connection] {
-                      std::scoped_lock lock{pending_ready_mutex_};
-                      pending_client_ready_.push_back(connection);
-                  }}
-                : TunnelSession::ReadyHandler{},
+            role == SessionRole::client ? TunnelSession::ReadyHandler{[this, connection] {
+                std::scoped_lock lock{pending_ready_mutex_};
+                pending_client_ready_.push_back(connection);
+            }}
+                                        : TunnelSession::ReadyHandler{},
             role == SessionRole::client
                 ? TunnelSession::UdpDeliveryHandler{[this](
                                                         const std::span<const std::byte> datagram) {
-                      return client_listeners_ ? client_listeners_->try_send_udp(datagram)
-                                               : SendOutcome::dropped;
+                      const auto listeners = client_delivery_.load();
+                      return listeners ? listeners->try_send_udp(datagram) : SendOutcome::dropped;
                   }}
                 : TunnelSession::UdpDeliveryHandler{});
         return session;
@@ -852,8 +951,7 @@ class Application::Impl final {
                 .range_start = config_.client_port,
                 .range_end = client_port_search_end(config_.client_port),
                 .port_override = options_.local_port,
-                .udp_endpoint_idle_timeout =
-                    std::chrono::seconds{config_.idle_timeout_seconds},
+                .udp_endpoint_idle_timeout = std::chrono::seconds{config_.idle_timeout_seconds},
             },
             [weak_session](asio::ip::tcp::socket socket) mutable {
                 const std::shared_ptr<TunnelSession> active_session = weak_session.lock();
@@ -874,6 +972,7 @@ class Application::Impl final {
                 }
             });
 
+        client_delivery_.store(client_listeners_);
         client_reconnect_attempt_ = 0U;
         pop_fallback_active_ = false;
         pop_discovery_deadline_.reset();
@@ -911,9 +1010,10 @@ class Application::Impl final {
             sessions_.erase(iterator);
         }
 
-        if (options_.command == Command::client && connection == client_connection_) {
+        if (role_ == Command::client && connection == client_connection_) {
             client_connection_ = k_HSteamNetConnection_Invalid;
             if (client_listeners_) {
+                client_delivery_.store({});
                 client_listeners_->stop();
                 client_listeners_.reset();
             }
@@ -927,10 +1027,9 @@ class Application::Impl final {
         }
     }
 
-    void close_session_for_member(
-        const std::uint64_t remote_id,
-        const std::string& reason = "Steam user left the active Lobby") {
-        const bool owner_left = options_.command == Command::client && remote_id == client_host_id_;
+    void close_session_for_member(const std::uint64_t remote_id,
+                                  const std::string& reason = "Steam user left the active Lobby") {
+        const bool owner_left = role_ == Command::client && remote_id == client_host_id_;
         for (auto iterator = sessions_.begin(); iterator != sessions_.end(); ++iterator) {
             if (iterator->second->remote_steam_id() == remote_id) {
                 const HSteamNetConnection connection = iterator->first;
@@ -950,7 +1049,7 @@ class Application::Impl final {
 
     bool enqueue_kick_request(const std::uint64_t steam_id) {
         constexpr std::size_t maximum_pending_requests = 32U;
-        if (options_.command != Command::host || steam_id == 0U || stop_requested_) {
+        if (steam_id == 0U || stop_requested_) {
             return false;
         }
         std::scoped_lock lock{pending_kick_mutex_};
@@ -973,9 +1072,8 @@ class Application::Impl final {
         for (const std::uint64_t steam_id : pending) {
             const std::uint64_t owner_id = lobby_manager_->owner_id();
             const std::uint64_t local_id = steam_runtime_->current_user_id();
-            if (options_.command != Command::host || owner_id != local_id ||
-                steam_id == owner_id || !lobby_manager_->is_member(steam_id) ||
-                kicked_members_.contains(steam_id)) {
+            if (role_ != Command::host || owner_id != local_id || steam_id == owner_id ||
+                !lobby_manager_->is_member(steam_id) || kicked_members_.contains(steam_id)) {
                 spdlog::warn("Ignored stale or unauthorized kick request for SteamID {}", steam_id);
                 continue;
             }
@@ -1205,8 +1303,7 @@ class Application::Impl final {
     }
 
     void poll_console_input() {
-        if (options_.command != Command::client || join_in_progress_ ||
-            lobby_manager_->lobby_id() != 0U) {
+        if (role_ != Command::client || join_in_progress_ || lobby_manager_->lobby_id() != 0U) {
             return;
         }
         prompt_for_lobby_id();
@@ -1250,23 +1347,33 @@ class Application::Impl final {
 
     void main_loop() {
         while (!stop_requested_) {
-            steam_runtime_->run_callbacks();
+            if (steam_runtime_)
+                steam_runtime_->run_callbacks();
+            if (session_reset_pending_) {
+                const auto recovery = role_ == Command::host ? "host" : "client";
+                session_reset_pending_ = false;
+                stop_session();
+                phase_ = recovery;
+            }
             if (stop_requested_) {
                 break;
             }
             drain_status_page_open_request();
-            drain_kick_requests();
-            drain_transport_close_requests();
-            drain_client_ready_requests();
-            drain_messages();
-            poll_lobby_health();
-            if (stop_requested_) {
-                break;
+            if (steam_runtime_) {
+                drain_kick_requests();
+                drain_transport_close_requests();
+                drain_client_ready_requests();
+                drain_messages();
+                poll_lobby_health();
+                if (stop_requested_) {
+                    break;
+                }
+                poll_client_reconnect();
+                poll_pop_fallback();
             }
-            poll_client_reconnect();
-            poll_pop_fallback();
             poll_status_snapshot();
-            poll_console_input();
+            if (!gui_mode_)
+                poll_console_input();
             std::this_thread::sleep_for(main_loop_interval);
         }
 
@@ -1277,6 +1384,13 @@ class Application::Impl final {
     }
 
     void fail(std::string message) {
+        if (gui_mode_) {
+            last_error_code_ = "session_failed";
+            last_error_detail_ = std::move(message);
+            spdlog::error("{}", last_error_detail_);
+            session_reset_pending_ = true;
+            return;
+        }
         if (exit_code_ == 0) {
             exit_code_ = 1;
             fatal_error_ = std::move(message);
@@ -1302,26 +1416,27 @@ class Application::Impl final {
         if (status_http_server_) {
             status_http_server_->stop();
         }
-        if (client_listeners_) {
+        if (http_work_guard_)
+            http_work_guard_->reset();
+        http_io_context_.stop();
+        if (http_thread_.joinable())
+            http_thread_.join();
+        client_delivery_.store({});
+        if (client_listeners_)
             client_listeners_->stop();
-        }
         for (auto& [connection, session] : sessions_) {
             static_cast<void>(connection);
             session->stop();
         }
-        if (steam_transport_) {
-            steam_transport_->shutdown();
-        }
-        if (lobby_manager_) {
-            lobby_manager_->leave_lobby();
-        }
-
         if (work_guard_) {
             work_guard_->reset();
             work_guard_.reset();
         }
-        io_context_.stop();
         io_threads_.clear();
+        if (steam_transport_)
+            steam_transport_->shutdown();
+        if (lobby_manager_)
+            lobby_manager_->leave_lobby();
 
         sessions_.clear();
         status_http_server_.reset();
@@ -1343,6 +1458,18 @@ class Application::Impl final {
     bool shutdown_started_{};
     bool logging_initialized_{};
     CliOptions options_;
+    Command role_{Command::gui};
+    bool gui_mode_{};
+    bool session_reset_pending_{};
+    std::filesystem::path config_path_;
+    std::string phase_{"choose"};
+    std::string last_error_code_;
+    std::string last_error_detail_;
+    std::uint64_t pending_invite_{};
+    asio::io_context http_io_context_;
+    std::optional<asio::executor_work_guard<asio::io_context::executor_type>> http_work_guard_;
+    std::jthread http_thread_;
+    std::atomic<std::shared_ptr<ClientListeners>> client_delivery_;
     AppConfig config_;
     std::atomic_bool stop_requested_{};
     int exit_code_{};

@@ -48,8 +48,7 @@ struct LobbyMembershipEvent {
 };
 
 /** @brief Returns the stable diagnostic name of a membership transition. */
-[[nodiscard]] std::string_view
-lobby_membership_change_name(LobbyMembershipChange change) noexcept;
+[[nodiscard]] std::string_view lobby_membership_change_name(LobbyMembershipChange change) noexcept;
 
 /** @brief Decodes Steam membership flags with removal transitions taking priority. */
 [[nodiscard]] std::optional<LobbyMembershipChange>
@@ -124,6 +123,9 @@ class LobbyManager final {
     /** @brief Leaves the current Lobby if present. */
     void leave_lobby() noexcept;
 
+    /** @brief Returns whether a create or join result is still outstanding. */
+    [[nodiscard]] bool busy() const noexcept;
+
     /** @brief Opens the Steam Overlay invitation dialog for the current Lobby. */
     [[nodiscard]] bool invite_friends() const;
 
@@ -162,6 +164,7 @@ class LobbyManager final {
     [[nodiscard]] bool write_metadata(const LobbyMetadata& metadata) const;
 
     std::uint64_t lobby_id_{};
+    bool pending_cancelled_{};
     std::optional<LobbyMetadata> pending_metadata_;
     CompletionHandler completion_handler_;
     MembershipHandler membership_handler_;

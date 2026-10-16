@@ -63,6 +63,12 @@ struct StatusSnapshot {
     std::string local_nickname;
     std::vector<PlayerStatus> players;
     std::chrono::system_clock::time_point generated_at{std::chrono::system_clock::now()};
+    std::string phase{"choose"};
+    std::string error_code;
+    std::string error_detail;
+    std::uint64_t pending_lobby_id{};
+    std::uint16_t local_port{};
+    bool busy{};
 };
 
 /**

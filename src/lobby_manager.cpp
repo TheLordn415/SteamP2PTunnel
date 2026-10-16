@@ -39,8 +39,7 @@ template <typename Integer> Integer parse_integer(const std::string& text, const
 
 } // namespace
 
-std::string_view
-lobby_membership_change_name(const LobbyMembershipChange change) noexcept {
+std::string_view lobby_membership_change_name(const LobbyMembershipChange change) noexcept {
     switch (change) {
     case LobbyMembershipChange::entered:
         return "entered";
@@ -102,8 +101,7 @@ std::string_view lobby_ownership_status_name(const LobbyOwnershipStatus status) 
 
 LobbyOwnershipStatus
 evaluate_lobby_ownership(const std::uint64_t lobby_id, const std::uint64_t local_steam_id,
-                         const std::uint64_t expected_owner_id,
-                         const std::uint64_t actual_owner_id,
+                         const std::uint64_t expected_owner_id, const std::uint64_t actual_owner_id,
                          const std::span<const std::uint64_t> members) noexcept {
     if (lobby_id == 0U || local_steam_id == 0U || expected_owner_id == 0U) {
         return LobbyOwnershipStatus::inactive;
@@ -199,6 +197,7 @@ void LobbyManager::create_lobby(const LobbyMetadata& metadata, CompletionHandler
     }
 
     pending_metadata_ = metadata;
+    pending_cancelled_ = false;
     completion_handler_ = std::move(handler);
     const SteamAPICall_t call = SteamMatchmaking()->CreateLobby(
         k_ELobbyTypeFriendsOnly, static_cast<int>(metadata.max_clients) + 1);
@@ -215,14 +214,20 @@ void LobbyManager::join_lobby(const std::uint64_t lobby_id, CompletionHandler ha
 
     completion_handler_ = std::move(handler);
     const SteamAPICall_t call = SteamMatchmaking()->JoinLobby(CSteamID{lobby_id});
+    pending_cancelled_ = false;
     join_result_.Set(call, this, &LobbyManager::on_lobby_entered);
 }
 
 void LobbyManager::leave_lobby() noexcept {
+    pending_cancelled_ = busy();
     if (lobby_id_ != 0U && SteamMatchmaking() != nullptr) {
         SteamMatchmaking()->LeaveLobby(CSteamID{lobby_id_});
     }
     lobby_id_ = 0U;
+}
+
+bool LobbyManager::busy() const noexcept {
+    return create_result_.IsActive() || join_result_.IsActive();
 }
 
 bool LobbyManager::invite_friends() const {
@@ -306,6 +311,14 @@ bool LobbyManager::request_member_leave(const std::uint64_t steam_id) const {
 void LobbyManager::set_kick_handler(KickHandler handler) { kick_handler_ = std::move(handler); }
 
 void LobbyManager::on_lobby_created(LobbyCreated_t* event, const bool io_failure) {
+    if (pending_cancelled_) {
+        if (event && !io_failure && event->m_eResult == k_EResultOK) {
+            SteamMatchmaking()->LeaveLobby(CSteamID{event->m_ulSteamIDLobby});
+        }
+        pending_metadata_.reset();
+        completion_handler_ = {};
+        return;
+    }
     if (event == nullptr || io_failure || event->m_eResult != k_EResultOK ||
         event->m_ulSteamIDLobby == 0U) {
         const std::string error =
@@ -334,6 +347,14 @@ void LobbyManager::on_lobby_created(LobbyCreated_t* event, const bool io_failure
 }
 
 void LobbyManager::on_lobby_entered(LobbyEnter_t* event, const bool io_failure) {
+    if (pending_cancelled_) {
+        if (event && !io_failure &&
+            event->m_EChatRoomEnterResponse == k_EChatRoomEnterResponseSuccess) {
+            SteamMatchmaking()->LeaveLobby(CSteamID{event->m_ulSteamIDLobby});
+        }
+        completion_handler_ = {};
+        return;
+    }
     if (event == nullptr || io_failure ||
         event->m_EChatRoomEnterResponse != k_EChatRoomEnterResponseSuccess ||
         event->m_ulSteamIDLobby == 0U) {
@@ -393,8 +414,8 @@ void LobbyManager::on_lobby_chat_message(LobbyChatMsg_t* event) {
         return;
     }
 
-    const std::optional<std::uint64_t> target =
-        parse_lobby_kick_message(std::string_view{buffer.data(), static_cast<std::size_t>(bytes_read)});
+    const std::optional<std::uint64_t> target = parse_lobby_kick_message(
+        std::string_view{buffer.data(), static_cast<std::size_t>(bytes_read)});
     const std::uint64_t local_id = SteamUser()->GetSteamID().ConvertToUint64();
     if (target && *target == local_id && local_id != owner_id()) {
         kick_handler_(*target);

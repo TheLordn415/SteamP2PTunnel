@@ -11,6 +11,7 @@ namespace steam_tunnel {
 
 /** @brief Top-level operation selected through the command line. */
 enum class Command {
+    gui,
     host,
     client,
     check_steam,

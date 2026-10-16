@@ -7,6 +7,13 @@
 #include <string>
 #include <vector>
 
+TEST_CASE("Launching without a subcommand selects the browser interface") {
+    REQUIRE(steam_tunnel::parse_cli({"steam-tunnel"}).command == steam_tunnel::Command::gui);
+    const auto options = steam_tunnel::parse_cli({"steam-tunnel", "--config", "portable.json"});
+    REQUIRE(options.command == steam_tunnel::Command::gui);
+    REQUIRE(options.config_path == std::filesystem::path{"portable.json"});
+}
+
 TEST_CASE("Host command accepts target TCP server overrides") {
     const steam_tunnel::CliOptions options = steam_tunnel::parse_cli(
         {"steam-tunnel", "host", "--target-host", "server.lan", "--target-port", "25570"});

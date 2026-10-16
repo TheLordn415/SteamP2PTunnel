@@ -69,6 +69,12 @@ std::string serialize_status_snapshot(const StatusSnapshot& snapshot) {
              {"version", snapshot.application_version},
              {"mode", snapshot.mode},
              {"tunnel_type", snapshot.tunnel_type},
+             {"phase", snapshot.phase},
+             {"busy", snapshot.busy},
+             {"error_code", snapshot.error_code},
+             {"error_detail", snapshot.error_detail},
+             {"pending_lobby_id", std::to_string(snapshot.pending_lobby_id)},
+             {"local_port", snapshot.local_port},
          }},
         {"lobby",
          {

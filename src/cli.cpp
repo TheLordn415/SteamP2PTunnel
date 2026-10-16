@@ -35,7 +35,7 @@ CliOptions parse_cli(std::vector<std::string> arguments) {
     std::uint16_t local_port{};
 
     CLI::App app{"TCP and UDP tunnel over SteamNetworkingSockets", "steam-tunnel"};
-    app.require_subcommand(1, 1);
+    app.require_subcommand(0, 1);
     CLI::Option* config_option = app.add_option("--config", config_path, "Path to config.json");
 
     CLI::App* host = app.add_subcommand("host", "Create a Steam Lobby and host a tunnel");
@@ -100,7 +100,7 @@ CliOptions parse_cli(std::vector<std::string> arguments) {
     } else if (*version) {
         result.command = Command::version;
     } else {
-        throw CliError("Missing command");
+        result.command = Command::gui;
     }
 
     return result;
