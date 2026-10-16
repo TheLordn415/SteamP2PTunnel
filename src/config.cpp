@@ -18,7 +18,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::array<std::string_view, 23> allowed_keys{
+constexpr std::array<std::string_view, 26> allowed_keys{
     "steam_app_id",
     "expected_project_id",
     "lobby_type",
@@ -34,6 +34,9 @@ constexpr std::array<std::string_view, 23> allowed_keys{
     "handshake_timeout_seconds",
     "idle_timeout_seconds",
     "send_queue_limit_bytes",
+    "web_ui_enabled",
+    "web_ui_port",
+    "auto_open_browser",
     "status_page_enabled",
     "status_page_port",
     "auto_open_status_page",
@@ -54,6 +57,13 @@ bool is_allowed_key(const std::string_view key) {
         }
     }
     return false;
+}
+
+const char* config_key(const Json& object, const char* current, const char* legacy) {
+    if (object.contains(current) && object.contains(legacy)) {
+        throw ConfigError(std::string{"Use only "} + current + ", without legacy key " + legacy);
+    }
+    return object.contains(legacy) ? legacy : current;
 }
 
 template <typename Target>
@@ -140,9 +150,9 @@ Json config_json(const AppConfig& config) {
         {"relay_mode", config.relay_mode},
         {"relay_pop", config.relay_pop},
         {"language", config.language},
-        {"status_page_enabled", config.status_page_enabled},
-        {"status_page_port", config.status_page_port},
-        {"auto_open_status_page", config.auto_open_status_page},
+        {"web_ui_enabled", config.web_ui_enabled},
+        {"web_ui_port", config.web_ui_port},
+        {"auto_open_browser", config.auto_open_browser},
         {"log_level", config.log_level},
     };
 }
@@ -258,16 +268,17 @@ AppConfig parse_config(const std::string_view text) {
         read_unsigned(object, "idle_timeout_seconds", config.idle_timeout_seconds);
     config.send_queue_limit_bytes =
         read_unsigned(object, "send_queue_limit_bytes", config.send_queue_limit_bytes);
-    config.send_queue_mode = read_string(
-        object, "send_queue_mode", object.contains("send_queue_limit_bytes") ? "manual" : "auto");
+    config.send_queue_mode = read_string(object, "send_queue_mode", config.send_queue_mode);
     config.relay_mode = read_string(object, "relay_mode", config.relay_mode);
     config.relay_pop = read_string(object, "relay_pop", config.relay_pop);
     config.language = read_string(object, "language", config.language);
-    config.status_page_enabled =
-        read_bool(object, "status_page_enabled", config.status_page_enabled);
-    config.status_page_port = read_unsigned(object, "status_page_port", config.status_page_port);
-    config.auto_open_status_page =
-        read_bool(object, "auto_open_status_page", config.auto_open_status_page);
+    config.web_ui_enabled = read_bool(
+        object, config_key(object, "web_ui_enabled", "status_page_enabled"), config.web_ui_enabled);
+    config.web_ui_port = read_unsigned(
+        object, config_key(object, "web_ui_port", "status_page_port"), config.web_ui_port);
+    config.auto_open_browser =
+        read_bool(object, config_key(object, "auto_open_browser", "auto_open_status_page"),
+                  config.auto_open_browser);
     config.log_level = read_string(object, "log_level", std::move(config.log_level));
 
     validate_config(config);
@@ -366,8 +377,8 @@ void validate_config(const AppConfig& config) {
         config.language != "uk") {
         throw ConfigError("language must be auto, en, ru, or uk");
     }
-    if (config.status_page_port == 0U) {
-        throw ConfigError("status_page_port must be between 1 and 65535");
+    if (config.web_ui_port == 0U) {
+        throw ConfigError("web_ui_port must be between 1 and 65535");
     }
 
     static const std::set<std::string, std::less<>> valid_log_levels{

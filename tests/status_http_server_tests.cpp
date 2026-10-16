@@ -153,6 +153,9 @@ TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {
     snapshot->application_version = "0.4.2";
     snapshot->mode = "host";
     snapshot->lobby_id = 109775241234567890ULL;
+    snapshot->config.web_ui_enabled = false;
+    snapshot->config.web_ui_port = 9080;
+    snapshot->config.auto_open_browser = false;
     snapshot->players.push_back({
         .steam_id = 76561198000000001ULL,
         .nickname = "Player",
@@ -188,6 +191,19 @@ TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {
     REQUIRE(status.find("application/json; charset=utf-8") != std::string::npos);
     REQUIRE(status.find("109775241234567890") != std::string::npos);
     REQUIRE(status.find("\"ping_ms\":31") != std::string::npos);
+
+    const auto settings_response = request(port, "/api/config");
+    REQUIRE(settings_response.starts_with("HTTP/1.1 200 OK"));
+    const auto settings =
+        nlohmann::json::parse(settings_response.substr(settings_response.find("\r\n\r\n") + 4));
+    const auto& config = settings.at("config");
+    REQUIRE(config.at("send_queue_mode") == "auto");
+    REQUIRE(config.at("web_ui_enabled") == false);
+    REQUIRE(config.at("web_ui_port") == 9080U);
+    REQUIRE(config.at("auto_open_browser") == false);
+    REQUIRE_FALSE(config.contains("status_page_enabled"));
+    REQUIRE_FALSE(config.contains("status_page_port"));
+    REQUIRE_FALSE(config.contains("auto_open_status_page"));
 
     const std::string missing = request(port, "/missing");
     REQUIRE(missing.starts_with("HTTP/1.1 404 Not Found"));

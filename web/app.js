@@ -144,7 +144,7 @@ const texts = {
     "За мовою браузера",
   ],
   max_clients: ["Maximum clients", "Максимум клиентов", "Максимум клієнтів"],
-  auto_open_status_page: [
+  auto_open_browser: [
     "Open browser at startup",
     "Открывать браузер при запуске",
     "Відкривати браузер під час запуску",
@@ -217,16 +217,16 @@ const texts = {
     "Тайм-аут простоя, секунды",
     "Тайм-аут простою, секунди",
   ],
-  status_page_port: [
+  web_ui_port: [
     "Browser interface port",
     "Порт браузерного интерфейса",
     "Порт браузерного інтерфейсу",
   ],
   log_level: ["Log level", "Уровень логирования", "Рівень журналювання"],
-  status_page_enabled: [
-    "Enable status page in CLI mode",
-    "Включать страницу состояния в CLI",
-    "Вмикати сторінку стану в CLI",
+  web_ui_enabled: [
+    "Enable browser interface in CLI mode",
+    "Включать браузерный интерфейс в CLI",
+    "Вмикати браузерний інтерфейс у CLI",
   ],
   advancedHint: [
     "The interface always runs in GUI mode. AppID 480 and the local bind address are fixed.",

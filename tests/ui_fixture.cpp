@@ -21,7 +21,7 @@ int main(int argc, char* argv[]) {
     current->mode = "idle";
     current->local_steam_id = 76561198000000001ULL;
     current->local_nickname = "UI fixture (simulated)";
-    current->config.auto_open_status_page = false;
+    current->config.auto_open_browser = false;
     current->relays_json =
         R"([{"code":"fra","ping_ms":28},{"code":"waw","ping_ms":37},{"code":"ams","ping_ms":45}])";
     std::atomic<std::shared_ptr<const steam_tunnel::StatusSnapshot>> published{current};

@@ -21,9 +21,11 @@ TEST_CASE("Missing configuration fields use safe defaults") {
     REQUIRE(config.target_port == 25565U);
     REQUIRE(config.max_clients == 8U);
     REQUIRE(config.pop_fallback_attempts == 3U);
-    REQUIRE(config.status_page_enabled);
-    REQUIRE(config.status_page_port == 8080U);
-    REQUIRE(config.auto_open_status_page);
+    REQUIRE(config.web_ui_enabled);
+    REQUIRE(config.web_ui_port == 8080U);
+    REQUIRE(config.auto_open_browser);
+    REQUIRE(config.send_queue_mode == "auto");
+    REQUIRE(steam_tunnel::effective_queue_limit(config) == 4194304U);
     REQUIRE(config.connection_type == steam_tunnel::ConnectionType::tcp);
 }
 
@@ -43,28 +45,27 @@ TEST_CASE("Connection type accepts only the documented uppercase values") {
     REQUIRE_THROWS_AS(steam_tunnel::validate_config(invalid), steam_tunnel::ConfigError);
 }
 
-TEST_CASE("Local status page can be disabled or moved to another port") {
+TEST_CASE("Local browser interface can be disabled or moved to another port") {
     const steam_tunnel::AppConfig config = steam_tunnel::parse_config(R"({
-        "status_page_enabled": false,
-        "status_page_port": 9080
+        "web_ui_enabled": false,
+        "web_ui_port": 9080
     })");
 
-    REQUIRE_FALSE(config.status_page_enabled);
-    REQUIRE(config.status_page_port == 9080U);
-    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"status_page_enabled":"yes"})"),
+    REQUIRE_FALSE(config.web_ui_enabled);
+    REQUIRE(config.web_ui_port == 9080U);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"web_ui_enabled":"yes"})"),
                       steam_tunnel::ConfigError);
-    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"status_page_port":0})"),
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"web_ui_port":0})"),
                       steam_tunnel::ConfigError);
 }
 
-TEST_CASE("Automatic status page opening is a strict boolean and defaults to enabled") {
-    REQUIRE(steam_tunnel::parse_config("{}").auto_open_status_page);
-    REQUIRE(steam_tunnel::parse_config(R"({"auto_open_status_page":true})").auto_open_status_page);
-    REQUIRE_FALSE(
-        steam_tunnel::parse_config(R"({"auto_open_status_page":false})").auto_open_status_page);
-    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"auto_open_status_page":"yes"})"),
+TEST_CASE("Automatic browser opening is a strict boolean and defaults to enabled") {
+    REQUIRE(steam_tunnel::parse_config("{}").auto_open_browser);
+    REQUIRE(steam_tunnel::parse_config(R"({"auto_open_browser":true})").auto_open_browser);
+    REQUIRE_FALSE(steam_tunnel::parse_config(R"({"auto_open_browser":false})").auto_open_browser);
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"auto_open_browser":"yes"})"),
                       steam_tunnel::ConfigError);
-    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"auto_open_status_page":1})"),
+    REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"auto_open_browser":1})"),
                       steam_tunnel::ConfigError);
 }
 
@@ -141,9 +142,13 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     REQUIRE(document.contains("handshake_timeout_seconds"));
     REQUIRE(document.contains("idle_timeout_seconds"));
     REQUIRE(document.contains("send_queue_limit_bytes"));
-    REQUIRE(document.contains("status_page_enabled"));
-    REQUIRE(document.contains("status_page_port"));
-    REQUIRE(document.at("auto_open_status_page") == true);
+    REQUIRE(document.at("send_queue_mode") == "auto");
+    REQUIRE(document.contains("web_ui_enabled"));
+    REQUIRE(document.contains("web_ui_port"));
+    REQUIRE(document.at("auto_open_browser") == true);
+    REQUIRE_FALSE(document.contains("status_page_enabled"));
+    REQUIRE_FALSE(document.contains("status_page_port"));
+    REQUIRE_FALSE(document.contains("auto_open_status_page"));
     REQUIRE(document.contains("log_level"));
     steam_tunnel::create_default_config_if_missing(path);
     std::ifstream after_input{path, std::ios::binary};
@@ -175,17 +180,73 @@ TEST_CASE("Client capacity is limited to eight") {
                       steam_tunnel::ConfigError);
 }
 
-TEST_CASE("Legacy configuration migrates without losing custom queue and port settings") {
+TEST_CASE("Legacy configuration keeps custom values and defaults the queue mode to auto") {
     const auto config = steam_tunnel::parse_config(R"({"steam_app_id":480,
         "client_port_range_start":65000,"client_port_range_end":65010,
         "send_queue_limit_bytes":65536})");
     REQUIRE(config.client_port == 65000U);
-    REQUIRE(config.send_queue_mode == "manual");
-    REQUIRE(steam_tunnel::effective_queue_limit(config) == 65536U);
+    REQUIRE(config.send_queue_mode == "auto");
+    REQUIRE(config.send_queue_limit_bytes == 65536U);
+    REQUIRE(steam_tunnel::effective_queue_limit(config) == 4194304U);
     REQUIRE(steam_tunnel::parse_config(steam_tunnel::serialize_config(config)) == config);
     REQUIRE(steam_tunnel::client_port_search_end(65000) == 65100U);
     REQUIRE(steam_tunnel::client_port_search_end(65500) == 65535U);
     REQUIRE(steam_tunnel::client_port_search_end(65535) == 65535U);
+}
+
+TEST_CASE("An explicitly selected manual queue survives loading and saving") {
+    const auto config = steam_tunnel::parse_config(
+        R"({"send_queue_mode":"manual","send_queue_limit_bytes":65536})");
+    REQUIRE(config.send_queue_mode == "manual");
+    REQUIRE(steam_tunnel::effective_queue_limit(config) == 65536U);
+    REQUIRE(steam_tunnel::parse_config(steam_tunnel::serialize_config(config)) == config);
+}
+
+TEST_CASE("Legacy browser settings migrate on save and retain the original backup") {
+    const auto path =
+        std::filesystem::temp_directory_path() /
+        ("steam-tunnel-browser-config-" + std::to_string(GetCurrentProcessId()) + ".json");
+    const std::string original = R"({"status_page_enabled":false,"status_page_port":9080,
+        "auto_open_status_page":false,"send_queue_limit_bytes":65536})";
+    {
+        std::ofstream output{path, std::ios::binary};
+        output << original;
+    }
+    const auto config = steam_tunnel::load_config(path);
+    REQUIRE_FALSE(config.web_ui_enabled);
+    REQUIRE(config.web_ui_port == 9080U);
+    REQUIRE_FALSE(config.auto_open_browser);
+    REQUIRE(config.send_queue_mode == "auto");
+    steam_tunnel::save_config(path, config);
+    REQUIRE(steam_tunnel::load_config(path) == config);
+    std::ifstream input{path, std::ios::binary};
+    const auto saved = nlohmann::json::parse(input);
+    REQUIRE(saved.at("web_ui_enabled") == false);
+    REQUIRE(saved.at("web_ui_port") == 9080U);
+    REQUIRE(saved.at("auto_open_browser") == false);
+    REQUIRE_FALSE(saved.contains("status_page_enabled"));
+    REQUIRE_FALSE(saved.contains("status_page_port"));
+    REQUIRE_FALSE(saved.contains("auto_open_status_page"));
+    input.close();
+    auto backup = path;
+    backup += L".bak";
+    std::ifstream backup_input{backup, std::ios::binary};
+    std::ostringstream backup_contents;
+    backup_contents << backup_input.rdbuf();
+    REQUIRE(backup_contents.str() == original);
+    backup_input.close();
+    std::filesystem::remove(path);
+    std::filesystem::remove(backup);
+}
+
+TEST_CASE("Legacy browser aliases remain strict and reject duplicate names") {
+    for (const auto text : {R"({"status_page_enabled":"yes"})", R"({"status_page_port":0})",
+                            R"({"status_page_port":65536})", R"({"auto_open_status_page":1})",
+                            R"({"web_ui_enabled":true,"status_page_enabled":false})",
+                            R"({"web_ui_port":8080,"status_page_port":9080})",
+                            R"({"auto_open_browser":true,"auto_open_status_page":true})"}) {
+        REQUIRE_THROWS_AS(steam_tunnel::parse_config(text), steam_tunnel::ConfigError);
+    }
 }
 
 TEST_CASE("New editable settings reject unsafe values and preserve automatic defaults") {

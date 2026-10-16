@@ -469,10 +469,8 @@
                 required
             /></label>
             <label class="check-label wide"
-              ><input
-                data-setting="auto_open_status_page"
-                type="checkbox"
-              /><span data-i18n="auto_open_status_page"
+              ><input data-setting="auto_open_browser" type="checkbox" /><span
+                data-i18n="auto_open_browser"
                 >Open browser at startup</span
               ></label
             >
@@ -606,9 +604,9 @@
                 required
             /></label>
             <label
-              ><span data-i18n="status_page_port">Browser interface port</span
+              ><span data-i18n="web_ui_port">Browser interface port</span
               ><input
-                data-setting="status_page_port"
+                data-setting="web_ui_port"
                 type="number"
                 min="1"
                 max="65535"
@@ -627,9 +625,9 @@
               </select></label
             >
             <label class="check-label wide"
-              ><input data-setting="status_page_enabled" type="checkbox" /><span
-                data-i18n="status_page_enabled"
-                >Enable status page in CLI mode</span
+              ><input data-setting="web_ui_enabled" type="checkbox" /><span
+                data-i18n="web_ui_enabled"
+                >Enable browser interface in CLI mode</span
               ></label
             >
             <p class="field-hint wide" data-i18n="advancedHint">

@@ -45,9 +45,9 @@ struct AppConfig {
     std::string relay_mode{"auto"};
     std::string relay_pop;
     std::string language{"auto"};
-    bool status_page_enabled{true};
-    std::uint16_t status_page_port{8080};
-    bool auto_open_status_page{true};
+    bool web_ui_enabled{true};
+    std::uint16_t web_ui_port{8080};
+    bool auto_open_browser{true};
     std::string log_level{"info"};
 
     [[nodiscard]] bool operator==(const AppConfig&) const = default;

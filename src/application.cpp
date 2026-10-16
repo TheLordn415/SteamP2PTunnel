@@ -401,7 +401,7 @@ class Application::Impl final {
     }
 
     void start_status_page(const std::filesystem::path& web_root) {
-        if (!config_.status_page_enabled && !gui_mode_) {
+        if (!config_.web_ui_enabled && !gui_mode_) {
             spdlog::info("Local status page is disabled");
             return;
         }
@@ -412,7 +412,7 @@ class Application::Impl final {
             [this](ControlCommand command) { return enqueue_command(std::move(command)); });
         std::uint16_t selected_port{};
         try {
-            selected_port = status_http_server_->start(config_.status_page_port);
+            selected_port = status_http_server_->start(config_.web_ui_port);
         } catch (const StatusHttpServerError&) {
             if (!gui_mode_)
                 throw;
@@ -425,7 +425,7 @@ class Application::Impl final {
     }
 
     void schedule_status_page_open() noexcept {
-        if ((!config_.status_page_enabled && !gui_mode_) || !config_.auto_open_status_page ||
+        if ((!config_.web_ui_enabled && !gui_mode_) || !config_.auto_open_browser ||
             !status_http_server_ || !status_http_server_->running() ||
             status_page_opener_.attempted()) {
             return;
@@ -513,14 +513,14 @@ class Application::Impl final {
     }
 
     std::shared_ptr<StatusHttpServer> prepare_http_port(const AppConfig& next) {
-        if (!status_http_server_ || next.status_page_port == saved_config_.status_page_port)
+        if (!status_http_server_ || next.web_ui_port == saved_config_.web_ui_port)
             return {};
         const auto paths = resolve_runtime_paths(options_.config_path);
         auto server = std::make_shared<StatusHttpServer>(
             http_io_context_, paths.status_web_root, [this] { return status_snapshot_.load(); },
             [this](std::uint64_t id) { return enqueue_kick_request(id); },
             [this](ControlCommand c) { return enqueue_command(std::move(c)); });
-        static_cast<void>(server->start(next.status_page_port));
+        static_cast<void>(server->start(next.web_ui_port));
         return server;
     }
 
@@ -811,7 +811,7 @@ class Application::Impl final {
     }
 
     void publish_status_snapshot() {
-        if (!config_.status_page_enabled && !gui_mode_)
+        if (!config_.web_ui_enabled && !gui_mode_)
             return;
         if (!steam_runtime_ || !lobby_manager_ || !steam_transport_) {
             StatusSnapshot snapshot;
@@ -942,7 +942,7 @@ class Application::Impl final {
     }
 
     void poll_status_snapshot() {
-        if ((config_.status_page_enabled || gui_mode_) &&
+        if ((config_.web_ui_enabled || gui_mode_) &&
             std::chrono::steady_clock::now() >= next_status_snapshot_) {
             publish_status_snapshot();
         }
