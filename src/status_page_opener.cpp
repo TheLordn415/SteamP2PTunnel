@@ -42,6 +42,12 @@ StatusPageOpenResult StatusPageOpener::open_once(const std::uint16_t port) {
     }
     attempted_ = true;
 
+    return open(port);
+}
+
+StatusPageOpenResult StatusPageOpener::open(const std::uint16_t port) {
+    if (port == 0U)
+        throw std::invalid_argument("Status page port must not be zero");
     StatusPageOpenResult result{
         .url = "http://127.0.0.1:" + std::to_string(port) + '/',
         .attempted = true,

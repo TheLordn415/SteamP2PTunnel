@@ -46,9 +46,7 @@ echo Running tests...
 ctest --test-dir "%build_dir%" -C Release --output-on-failure
 if errorlevel 1 goto failed
 
-echo Preparing distribution directory...
-cmake -E remove_directory "%dist_dir%"
-if errorlevel 1 goto failed
+echo Updating distribution directory while preserving local settings and logs...
 cmake --install "%build_dir%" --config Release --prefix "%dist_dir%"
 if errorlevel 1 goto failed
 if not exist "%dist_dir%\steam-tunnel.exe" goto failed

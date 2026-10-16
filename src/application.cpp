@@ -2,6 +2,7 @@
 
 #include "steam_tunnel/client_listeners.hpp"
 #include "steam_tunnel/config.hpp"
+#include "steam_tunnel/desktop_shell.hpp"
 #include "steam_tunnel/lobby_manager.hpp"
 #include "steam_tunnel/logging.hpp"
 #include "steam_tunnel/runtime_paths.hpp"
@@ -146,10 +147,24 @@ class Application::Impl final {
             return 0;
         }
 
+        if (gui_mode_) {
+            desktop_shell_ = std::make_unique<DesktopShell>(
+                [this](const std::uint64_t lobby_id) {
+                    explicit_browser_open_pending_ = true;
+                    if (lobby_id != 0U)
+                        receive_invitation(lobby_id);
+                },
+                [this] { stop_requested_ = true; });
+            if (!desktop_shell_->start(options.lobby_id.value_or(0)))
+                return 0;
+        }
+
         const RuntimePaths paths = resolve_runtime_paths(options.config_path);
         create_default_config_if_missing(paths.config);
         config_ = load_config(paths.config);
         saved_config_ = config_;
+        if (desktop_shell_)
+            desktop_shell_->set_language(config_.language);
         if (options.target_host) {
             config_.target_host = *options.target_host;
         }
@@ -161,6 +176,8 @@ class Application::Impl final {
         initialize_logging(config_.log_level);
         logging_initialized_ = true;
         spdlog::info("Starting Steam P2P Tunnel {}", application_version);
+        if (desktop_shell_ && !desktop_shell_->tray_available())
+            spdlog::warn("Windows Explorer did not accept the tray icon; use the browser to quit");
 
         try {
             if (gui_mode_) {
@@ -207,6 +224,8 @@ class Application::Impl final {
 
             if (gui_mode_) {
                 phase_ = "choose";
+                if (options.lobby_id)
+                    receive_invitation(*options.lobby_id);
                 schedule_status_page_open();
             }
             main_loop();
@@ -308,16 +327,33 @@ class Application::Impl final {
             start_io_threads();
     }
 
-    void configure_callbacks() {
-        steam_runtime_->set_lobby_join_handler([this](const std::uint64_t lobby_id) {
-            if (gui_mode_ && (role_ == Command::host || (lobby_manager_->lobby_id() != 0U &&
-                                                         lobby_manager_->lobby_id() != lobby_id))) {
-                pending_invite_ = lobby_id;
-            } else if (role_ == Command::client || gui_mode_) {
-                role_ = Command::client;
+    void receive_invitation(const std::uint64_t lobby_id) {
+        if (!steam_runtime_) {
+            pending_invite_ = lobby_id;
+            phase_ = "client";
+            return;
+        }
+        const auto current_lobby = lobby_manager_->lobby_id();
+        if (current_lobby == lobby_id)
+            return;
+        if (gui_mode_ && (role_ == Command::host || current_lobby != 0U || lobby_manager_->busy() ||
+                          join_in_progress_)) {
+            pending_invite_ = lobby_id;
+            return;
+        }
+        if (role_ == Command::client || gui_mode_) {
+            role_ = Command::client;
+            try {
                 request_client_join(lobby_id);
+            } catch (const std::exception& error) {
+                fail(error.what());
             }
-        });
+        }
+    }
+
+    void configure_callbacks() {
+        steam_runtime_->set_lobby_join_handler(
+            [this](const std::uint64_t lobby_id) { receive_invitation(lobby_id); });
         lobby_manager_->set_membership_handler([this](const LobbyMembershipEvent& event) {
             spdlog::info("Lobby member {} {}", steam_runtime_->user_label(event.steam_id),
                          lobby_membership_change_name(event.change));
@@ -398,10 +434,11 @@ class Application::Impl final {
     }
 
     void drain_status_page_open_request() {
-        if (!status_page_open_pending_) {
+        if (!status_page_open_pending_ && !explicit_browser_open_pending_) {
             return;
         }
         status_page_open_pending_ = false;
+        const bool explicit_open = std::exchange(explicit_browser_open_pending_, false);
 
         if (!status_http_server_ || !status_http_server_->running()) {
             spdlog::warn("Could not open the local status page because its HTTP server stopped");
@@ -410,7 +447,8 @@ class Application::Impl final {
 
         try {
             const StatusPageOpenResult result =
-                status_page_opener_.open_once(status_http_server_->port());
+                explicit_open ? status_page_opener_.open(status_http_server_->port())
+                              : status_page_opener_.open_once(status_http_server_->port());
             if (!result.attempted) {
                 return;
             }
@@ -428,6 +466,7 @@ class Application::Impl final {
     }
 
     void fill_control_snapshot(StatusSnapshot& snapshot) const {
+        snapshot.pending_lobby_id = pending_invite_;
         snapshot.config = saved_config_;
         snapshot.config_revision = config_revision_;
         snapshot.operations = command_results_;
@@ -498,6 +537,8 @@ class Application::Impl final {
             status_http_server_ = std::move(server);
         }
         saved_config_ = next;
+        if (desktop_shell_)
+            desktop_shell_->set_language(next.language);
         ++config_revision_;
         spdlog::set_level(next.log_level == "warning" ? spdlog::level::warn
                                                       : spdlog::level::from_str(next.log_level));
@@ -1617,6 +1658,10 @@ class Application::Impl final {
 
     void main_loop() {
         while (!stop_requested_) {
+            if (desktop_shell_)
+                desktop_shell_->pump();
+            if (stop_requested_)
+                break;
             drain_commands();
             if (steam_runtime_)
                 steam_runtime_->run_callbacks();
@@ -1718,6 +1763,7 @@ class Application::Impl final {
         lobby_manager_.reset();
         steam_runtime_.reset();
         signal_guard_.reset();
+        desktop_shell_.reset();
 
         if (logging_initialized_) {
             spdlog::info("Steam P2P Tunnel stopped");
@@ -1732,6 +1778,8 @@ class Application::Impl final {
     CliOptions options_;
     Command role_{Command::gui};
     bool gui_mode_{};
+    std::unique_ptr<DesktopShell> desktop_shell_;
+    bool explicit_browser_open_pending_{};
     bool session_reset_pending_{};
     std::filesystem::path config_path_;
     std::string phase_{"choose"};

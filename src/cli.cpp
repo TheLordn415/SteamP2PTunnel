@@ -73,7 +73,8 @@ CliOptions parse_cli(std::vector<std::string> arguments) {
     }
 
     if (config_option->count() != 0U) {
-        result.config_path = std::filesystem::path{config_path};
+        result.config_path =
+            std::filesystem::path{std::u8string{config_path.begin(), config_path.end()}};
     }
 
     if (*host) {

@@ -66,6 +66,11 @@ TEST_CASE("Zero Lobby ID is rejected") {
                       steam_tunnel::CliError);
 }
 
+TEST_CASE("UTF-8 command line paths preserve Cyrillic Windows filenames") {
+    const auto options = steam_tunnel::parse_cli({"steam-tunnel", "--config", "настройки.json"});
+    REQUIRE(options.config_path == std::filesystem::path{L"настройки.json"});
+}
+
 TEST_CASE("Help request returns generated CLI documentation") {
     try {
         static_cast<void>(steam_tunnel::parse_cli({"steam-tunnel", "--help"}));

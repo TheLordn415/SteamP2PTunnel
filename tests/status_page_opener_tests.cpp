@@ -57,3 +57,17 @@ TEST_CASE("Status page opener rejects an inactive port before consuming its atte
     REQUIRE_FALSE(opener.attempted());
     REQUIRE(opener.open_once(8080U).opened);
 }
+
+TEST_CASE("Explicit browser activation reopens the current port without resetting auto launch") {
+    std::size_t count{};
+    steam_tunnel::StatusPageOpener opener{
+        [&](std::string_view) -> steam_tunnel::BrowserLaunchResult {
+            ++count;
+            return {.opened = true};
+        }};
+    REQUIRE(opener.open_once(8080).opened);
+    REQUIRE(opener.open(9080).url == "http://127.0.0.1:9080/");
+    REQUIRE(opener.open(9080).opened);
+    REQUIRE_FALSE(opener.open_once(9080).attempted);
+    REQUIRE(count == 3);
+}

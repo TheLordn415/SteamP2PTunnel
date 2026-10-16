@@ -45,6 +45,11 @@ class StatusPageOpener final {
      */
     [[nodiscard]] StatusPageOpenResult open_once(std::uint16_t port);
 
+    /** @brief Opens the current UI after an explicit tray or repeated-launch activation.
+     * This does not consume or reset the guarded automatic-opening attempt.
+     */
+    [[nodiscard]] StatusPageOpenResult open(std::uint16_t port);
+
     /** @brief Returns true after the first valid opening request. */
     [[nodiscard]] bool attempted() const noexcept;
 

@@ -31,6 +31,7 @@ add_library(steam_tunnel_core STATIC
     src/cli.cpp
     src/config.cpp
     src/control.cpp
+    src/desktop_shell.cpp
     src/repeated_event_throttle.cpp
     src/runtime_paths.cpp
     src/session_event_logger.cpp
@@ -105,7 +106,7 @@ else()
     target_compile_options(steam_tunnel_steam PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-add_executable(steam-tunnel
+add_executable(steam-tunnel WIN32
     src/application.cpp
     src/logging.cpp
     src/main.cpp
@@ -177,6 +178,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/cli_tests.cpp
         tests/config_tests.cpp
         tests/control_tests.cpp
+        tests/desktop_shell_tests.cpp
         tests/lobby_metadata_tests.cpp
         tests/repeated_event_throttle_tests.cpp
         tests/runtime_paths_tests.cpp
