@@ -29,6 +29,8 @@ class DesktopShell::Impl final {
     ~Impl() {
         if (tray_added_)
             Shell_NotifyIconW(NIM_DELETE, &icon_);
+        if (menu_)
+            DestroyMenu(menu_);
         if (window_)
             DestroyWindow(window_);
         if (registered_)
@@ -130,6 +132,10 @@ class DesktopShell::Impl final {
     }
 
     void show_menu() {
+        if (menu_) {
+            DestroyMenu(menu_);
+            menu_ = nullptr;
+        }
         const HMENU menu = CreatePopupMenu();
         if (!menu)
             throw std::runtime_error("Cannot create the tray menu");
@@ -146,17 +152,22 @@ class DesktopShell::Impl final {
             DestroyMenu(menu);
             throw std::runtime_error("Cannot populate the tray menu");
         }
+        // A modal tray menu would pause Steam callbacks and command processing while open.
+        MENUINFO info{};
+        info.cbSize = sizeof(info);
+        info.fMask = MIM_STYLE;
+        info.dwStyle = MNS_MODELESS | MNS_AUTODISMISS;
+        if (!SetMenuInfo(menu, &info)) {
+            DestroyMenu(menu);
+            throw std::runtime_error("Cannot configure the modeless tray menu");
+        }
+        menu_ = menu;
         POINT cursor{};
         GetCursorPos(&cursor);
         SetForegroundWindow(window_);
-        const UINT selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.x,
-                                             cursor.y, 0, window_, nullptr);
-        DestroyMenu(menu);
+        if (!TrackPopupMenu(menu, TPM_RIGHTBUTTON, cursor.x, cursor.y, 0, window_, nullptr))
+            throw std::runtime_error("Cannot show the tray menu");
         PostMessageW(window_, WM_NULL, 0, 0);
-        if (selected == open_menu_id)
-            activate_(0);
-        else if (selected == quit_menu_id)
-            quit_();
     }
 
     static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam,
@@ -188,6 +199,13 @@ class DesktopShell::Impl final {
                         self->show_menu();
                     return 0;
                 }
+                if (message == WM_COMMAND && lparam == 0 && HIWORD(wparam) == 0) {
+                    if (LOWORD(wparam) == open_menu_id)
+                        self->activate_(0);
+                    else if (LOWORD(wparam) == quit_menu_id)
+                        self->quit_();
+                    return 0;
+                }
                 if (message == WM_CLOSE || (message == WM_ENDSESSION && wparam)) {
                     self->quit_();
                     return 0;
@@ -210,6 +228,7 @@ class DesktopShell::Impl final {
     bool tray_added_{};
     HANDLE mutex_{};
     HWND window_{};
+    HMENU menu_{};
     UINT activation_message_{};
     UINT taskbar_created_{};
     NOTIFYICONDATAW icon_{};

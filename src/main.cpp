@@ -105,12 +105,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const bool steam_launch = arguments.size() > 1U && arguments[1] == "+connect_lobby";
         // --config alone keeps GUI mode; explicit commands/help/errors retain CLI diagnostics.
         gui = argc == 1 || (arguments.size() == 3U && arguments[1] == "--config") || steam_launch;
-        if (!gui)
-            attach_cli_streams();
         auto options = steam_tunnel::parse_cli(std::move(arguments));
         if (steam_launch)
             options.command = steam_tunnel::Command::gui;
         gui = options.command == steam_tunnel::Command::gui;
+        if (!gui)
+            attach_cli_streams();
         if (gui) {
             // GUI launches have no console; keep legacy diagnostic writes on valid CRT streams.
             FILE* ignored{};
@@ -120,13 +120,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         steam_tunnel::Application application;
         return application.run(options);
     } catch (const steam_tunnel::CliHelp& help) {
+        attach_cli_streams();
         std::cout << help.what();
         return 0;
     } catch (const steam_tunnel::CliError& error) {
         if (gui)
             MessageBoxA(nullptr, error.what(), "Steam P2P Tunnel", MB_OK | MB_ICONERROR);
-        else
+        else {
+            attach_cli_streams();
             std::cerr << "Command-line error: " << error.what() << '\n';
+        }
         return 2;
     } catch (const std::exception& error) {
         if (gui)
