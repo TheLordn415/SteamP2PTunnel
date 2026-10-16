@@ -467,6 +467,10 @@ class Application::Impl final {
 
     void fill_control_snapshot(StatusSnapshot& snapshot) const {
         snapshot.pending_lobby_id = pending_invite_;
+        snapshot.target_address =
+            (config_.target_host.find(':') == std::string::npos ? config_.target_host
+                                                                : '[' + config_.target_host + ']') +
+            ':' + std::to_string(config_.target_port);
         snapshot.config = saved_config_;
         snapshot.config_revision = config_revision_;
         snapshot.operations = command_results_;
@@ -680,6 +684,8 @@ class Application::Impl final {
                 complete_command("operation_failed", error.what());
                 last_error_code_ = steam_runtime_ ? "operation_failed" : "steam_unavailable";
                 last_error_detail_ = error.what();
+                if (phase_ == "creating" || phase_ == "joining")
+                    session_reset_pending_ = true;
             }
             publish_status_snapshot();
         }
@@ -942,11 +948,30 @@ class Application::Impl final {
         }
     }
 
+    bool configure_routing(const std::optional<RelayPopCandidate>& fallback = std::nullopt) {
+        if (config_.relay_mode == "manual") {
+            const auto pops = steam_transport_->ranked_relay_pops();
+            if (std::ranges::none_of(
+                    pops, [this](const auto& pop) { return pop.code == config_.relay_pop; })) {
+                steam_transport_->prepare_relay_pop_discovery();
+                fail("Selected Steam relay POP " + config_.relay_pop +
+                         " is not reachable. Refresh relay measurements and retry or choose "
+                         "another POP.",
+                     "relay_unavailable");
+                return false;
+            }
+            steam_transport_->force_relay_cluster(config_.relay_pop);
+        } else {
+            steam_transport_->force_relay_cluster(fallback ? fallback->code : "");
+        }
+        return true;
+    }
+
     void start_host() {
         phase_ = "creating";
         steam_transport_->set_queue_limit(effective_queue_limit(config_));
-        steam_transport_->force_relay_cluster(config_.relay_mode == "manual" ? config_.relay_pop
-                                                                             : "");
+        if (!configure_routing())
+            return;
         session_nonce_ = generate_session_nonce();
         const LobbyMetadata metadata{
             .project_id = config_.expected_project_id,
@@ -1090,18 +1115,15 @@ class Application::Impl final {
             return;
         }
         steam_transport_->set_queue_limit(effective_queue_limit(config_));
-        if (config_.relay_mode == "manual") {
-            steam_transport_->force_relay_cluster(config_.relay_pop);
-        } else if (forced_pop) {
-            steam_transport_->force_relay_cluster(forced_pop->code);
-        } else {
-            steam_transport_->force_relay_cluster({});
-        }
+        if (!configure_routing(forced_pop))
+            return;
         client_connection_ = steam_transport_->connect(client_host_id_, config_.steam_virtual_port);
         next_reconnect_.reset();
         spdlog::info("Started P2P connection {} to Host {} using {} routing{}", client_connection_,
                      steam_runtime_->user_label(client_host_id_),
-                     forced_pop ? "forced POP" : "automatic Steam",
+                     config_.relay_mode == "manual" ? "manual POP " + config_.relay_pop
+                     : forced_pop                   ? "forced POP"
+                                                    : "automatic Steam",
                      forced_pop ? " " + forced_pop->code + " (direct ping " +
                                       std::to_string(forced_pop->direct_ping_ms) + " ms)"
                                 : std::string{});
@@ -1699,10 +1721,10 @@ class Application::Impl final {
         }
     }
 
-    void fail(std::string message) {
+    void fail(std::string message, std::string code = "session_failed") {
         if (gui_mode_) {
-            complete_command("session_failed", message);
-            last_error_code_ = "session_failed";
+            complete_command(code, message);
+            last_error_code_ = std::move(code);
             last_error_detail_ = std::move(message);
             spdlog::error("{}", last_error_detail_);
             session_reset_pending_ = true;

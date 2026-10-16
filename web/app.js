@@ -823,7 +823,8 @@ function render(snapshot) {
   $("lobby-id").textContent = snapshot.lobby.id;
   $("endpoint-label").textContent = t(host ? "targetAddress" : "localAddress");
   $("endpoint").textContent = host
-    ? `${snapshot.config.target_host}:${snapshot.config.target_port}`
+    ? snapshot.application.target_address ||
+      `${snapshot.config.target_host}:${snapshot.config.target_port}`
     : snapshot.application.local_port
       ? `127.0.0.1:${snapshot.application.local_port}`
       : t("waitingPort");

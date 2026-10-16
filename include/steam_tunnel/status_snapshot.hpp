@@ -77,6 +77,7 @@ struct StatusSnapshot {
     std::string relays_json{"[]"};
     bool relay_measuring{};
     std::string ui_url;
+    std::string target_address;
 };
 
 /**

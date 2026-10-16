@@ -86,3 +86,12 @@ TEST_CASE("Kicked player state has a stable browser representation") {
     REQUIRE(steam_tunnel::player_connection_state_name(
                 steam_tunnel::PlayerConnectionState::kicked) == "kicked");
 }
+
+TEST_CASE("Runtime target addresses do not overwrite saved configuration") {
+    steam_tunnel::StatusSnapshot snapshot;
+    snapshot.config.target_port = 25565;
+    snapshot.target_address = "[::1]:28015";
+    const auto document = nlohmann::json::parse(steam_tunnel::serialize_status_snapshot(snapshot));
+    REQUIRE(document.at("config").at("target_port") == 25565);
+    REQUIRE(document.at("application").at("target_address") == "[::1]:28015");
+}
