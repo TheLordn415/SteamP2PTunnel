@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <stdexcept>
@@ -26,26 +27,43 @@ enum class ConnectionType : std::uint8_t {
 
 /** @brief Runtime settings loaded from config.json and CLI overrides. */
 struct AppConfig {
-    std::uint32_t steam_app_id{480};
+    static constexpr std::uint32_t steam_app_id = 480;
     std::string expected_project_id{"steam-network-lobby"};
     std::string lobby_type{"friends_only"};
     ConnectionType connection_type{ConnectionType::tcp};
     std::string target_host{"127.0.0.1"};
     std::uint16_t target_port{25565};
     std::string client_bind_host{"127.0.0.1"};
-    std::uint16_t client_port_range_start{25566};
-    std::uint16_t client_port_range_end{25600};
+    std::uint16_t client_port{25566};
     std::uint8_t max_clients{8};
     std::uint16_t steam_virtual_port{0};
     std::uint8_t pop_fallback_attempts{3};
     std::uint32_t handshake_timeout_seconds{10};
     std::uint32_t idle_timeout_seconds{60};
     std::uint64_t send_queue_limit_bytes{4ULL * 1024ULL * 1024ULL};
+    std::string send_queue_mode{"auto"};
+    std::string relay_mode{"auto"};
+    std::string relay_pop;
+    std::string language{"auto"};
     bool status_page_enabled{true};
     std::uint16_t status_page_port{8080};
     bool auto_open_status_page{true};
     std::string log_level{"info"};
+
+    [[nodiscard]] bool operator==(const AppConfig&) const = default;
 };
+
+/** @brief Returns the effective per-peer data queue budget. */
+[[nodiscard]] std::size_t effective_queue_limit(const AppConfig& config) noexcept;
+
+/** @brief Returns the inclusive end of the bounded preferred-port search. */
+[[nodiscard]] std::uint16_t client_port_search_end(std::uint16_t preferred) noexcept;
+
+/** @brief Serializes editable settings in the current configuration format. */
+[[nodiscard]] std::string serialize_config(const AppConfig& config);
+
+/** @brief Atomically saves settings, preserving the first replaced file as .bak. */
+void save_config(const std::filesystem::path& path, const AppConfig& config);
 
 /** @brief Reports invalid or unreadable application configuration. */
 class ConfigError final : public std::runtime_error {

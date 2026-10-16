@@ -1,9 +1,11 @@
 #include "steam_tunnel/config.hpp"
 #include "steam_tunnel/tunnel_protocol.hpp"
 
+#include <Windows.h>
 #include <asio/ip/address.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <limits>
@@ -16,7 +18,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::array<std::string_view, 18> allowed_keys{
+constexpr std::array<std::string_view, 23> allowed_keys{
     "steam_app_id",
     "expected_project_id",
     "lobby_type",
@@ -35,6 +37,11 @@ constexpr std::array<std::string_view, 18> allowed_keys{
     "status_page_enabled",
     "status_page_port",
     "auto_open_status_page",
+    "client_port",
+    "send_queue_mode",
+    "relay_mode",
+    "relay_pop",
+    "language",
 };
 
 bool is_allowed_key(const std::string_view key) {
@@ -58,8 +65,12 @@ Target read_unsigned(const Json& object, const char* key, const Target current) 
         throw ConfigError(std::string{key} + " must be an integer");
     }
 
-    const std::int64_t value = object.at(key).get<std::int64_t>();
-    if (value < 0 || static_cast<std::uint64_t>(value) > std::numeric_limits<Target>::max()) {
+    if (object.at(key).is_number_integer() && !object.at(key).is_number_unsigned() &&
+        object.at(key).get<std::int64_t>() < 0) {
+        throw ConfigError(std::string{key} + " is out of range");
+    }
+    const std::uint64_t value = object.at(key).get<std::uint64_t>();
+    if (value > std::numeric_limits<Target>::max()) {
         throw ConfigError(std::string{key} + " is out of range");
     }
     return static_cast<Target>(value);
@@ -108,24 +119,27 @@ void validate_target_host(const std::string& host) {
     }
 }
 
-Json default_config_json() {
-    const AppConfig config;
+Json config_json(const AppConfig& config) {
+    std::string protocol{connection_type_name(config.connection_type)};
+    std::ranges::transform(protocol, protocol.begin(), [](char c) {
+        return static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+    });
     return Json{
-        {"steam_app_id", config.steam_app_id},
-        {"expected_project_id", config.expected_project_id},
         {"lobby_type", config.lobby_type},
-        {"connection_type", "TCP"},
+        {"connection_type", protocol},
         {"target_host", config.target_host},
         {"target_port", config.target_port},
-        {"client_bind_host", config.client_bind_host},
-        {"client_port_range_start", config.client_port_range_start},
-        {"client_port_range_end", config.client_port_range_end},
+        {"client_port", config.client_port},
         {"max_clients", config.max_clients},
         {"steam_virtual_port", config.steam_virtual_port},
         {"pop_fallback_attempts", config.pop_fallback_attempts},
         {"handshake_timeout_seconds", config.handshake_timeout_seconds},
         {"idle_timeout_seconds", config.idle_timeout_seconds},
         {"send_queue_limit_bytes", config.send_queue_limit_bytes},
+        {"send_queue_mode", config.send_queue_mode},
+        {"relay_mode", config.relay_mode},
+        {"relay_pop", config.relay_pop},
+        {"language", config.language},
         {"status_page_enabled", config.status_page_enabled},
         {"status_page_port", config.status_page_port},
         {"auto_open_status_page", config.auto_open_status_page},
@@ -187,7 +201,9 @@ AppConfig parse_config(const std::string_view text) {
     }
 
     AppConfig config;
-    config.steam_app_id = read_unsigned(object, "steam_app_id", config.steam_app_id);
+    if (read_unsigned(object, "steam_app_id", AppConfig::steam_app_id) != AppConfig::steam_app_id) {
+        throw ConfigError("steam_app_id must be 480 for the Spacewar prototype");
+    }
     config.expected_project_id =
         read_string(object, "expected_project_id", std::move(config.expected_project_id));
     config.lobby_type = read_string(object, "lobby_type", std::move(config.lobby_type));
@@ -196,10 +212,12 @@ AppConfig parse_config(const std::string_view text) {
     config.target_port = read_unsigned(object, "target_port", config.target_port);
     config.client_bind_host =
         read_string(object, "client_bind_host", std::move(config.client_bind_host));
-    config.client_port_range_start =
-        read_unsigned(object, "client_port_range_start", config.client_port_range_start);
-    config.client_port_range_end =
-        read_unsigned(object, "client_port_range_end", config.client_port_range_end);
+    const auto legacy_start = read_unsigned(object, "client_port_range_start", config.client_port);
+    const auto legacy_end = read_unsigned(object, "client_port_range_end", legacy_start);
+    if (legacy_start == 0U || legacy_start > legacy_end) {
+        throw ConfigError("client port range is invalid");
+    }
+    config.client_port = read_unsigned(object, "client_port", legacy_start);
     config.max_clients = read_unsigned(object, "max_clients", config.max_clients);
     config.steam_virtual_port =
         read_unsigned(object, "steam_virtual_port", config.steam_virtual_port);
@@ -211,6 +229,11 @@ AppConfig parse_config(const std::string_view text) {
         read_unsigned(object, "idle_timeout_seconds", config.idle_timeout_seconds);
     config.send_queue_limit_bytes =
         read_unsigned(object, "send_queue_limit_bytes", config.send_queue_limit_bytes);
+    config.send_queue_mode = read_string(
+        object, "send_queue_mode", object.contains("send_queue_limit_bytes") ? "manual" : "auto");
+    config.relay_mode = read_string(object, "relay_mode", config.relay_mode);
+    config.relay_pop = read_string(object, "relay_pop", config.relay_pop);
+    config.language = read_string(object, "language", config.language);
     config.status_page_enabled =
         read_bool(object, "status_page_enabled", config.status_page_enabled);
     config.status_page_port = read_unsigned(object, "status_page_port", config.status_page_port);
@@ -257,7 +280,7 @@ void create_default_config_if_missing(const std::filesystem::path& path) {
     if (!output) {
         throw ConfigError("Cannot create default configuration file: " + path.string());
     }
-    output << default_config_json().dump(2) << '\n';
+    output << serialize_config(AppConfig{});
     output.flush();
     if (!output) {
         throw ConfigError("Cannot write default configuration file: " + path.string());
@@ -271,8 +294,8 @@ void validate_config(const AppConfig& config) {
     if (config.expected_project_id != "steam-network-lobby") {
         throw ConfigError("expected_project_id must be steam-network-lobby");
     }
-    if (config.lobby_type != "friends_only") {
-        throw ConfigError("lobby_type must be friends_only in version 0.4.2");
+    if (config.lobby_type != "friends_only" && config.lobby_type != "private") {
+        throw ConfigError("lobby_type must be friends_only or private");
     }
     if (config.connection_type != ConnectionType::tcp &&
         config.connection_type != ConnectionType::udp &&
@@ -286,9 +309,8 @@ void validate_config(const AppConfig& config) {
     if (config.client_bind_host != "127.0.0.1") {
         throw ConfigError("client_bind_host must be 127.0.0.1 in version 0.4.2");
     }
-    if (config.client_port_range_start == 0U ||
-        config.client_port_range_start > config.client_port_range_end) {
-        throw ConfigError("client port range is invalid");
+    if (config.client_port == 0U) {
+        throw ConfigError("client_port must be between 1 and 65535");
     }
     if (config.max_clients == 0U || config.max_clients > 8U) {
         throw ConfigError("max_clients must be between 1 and 8");
@@ -302,8 +324,26 @@ void validate_config(const AppConfig& config) {
     if (config.idle_timeout_seconds < config.handshake_timeout_seconds) {
         throw ConfigError("idle_timeout_seconds must not be shorter than the handshake timeout");
     }
-    if (config.send_queue_limit_bytes < TunnelProtocol::max_tcp_data_payload_size) {
+    if (config.send_queue_limit_bytes < TunnelProtocol::max_tcp_data_payload_size ||
+        config.send_queue_limit_bytes > 64ULL * 1024ULL * 1024ULL) {
         throw ConfigError("send_queue_limit_bytes must hold at least one maximum data frame");
+    }
+    if (config.send_queue_mode != "auto" && config.send_queue_mode != "manual") {
+        throw ConfigError("send_queue_mode must be auto or manual");
+    }
+    if (config.relay_mode != "auto" && config.relay_mode != "manual") {
+        throw ConfigError("relay_mode must be auto or manual");
+    }
+    if (config.relay_pop.size() > 8U ||
+        !std::ranges::all_of(
+            config.relay_pop,
+            [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }) ||
+        (config.relay_mode == "manual" && config.relay_pop.empty())) {
+        throw ConfigError("relay_pop must be a Steam POP code");
+    }
+    if (config.language != "auto" && config.language != "en" && config.language != "ru" &&
+        config.language != "uk") {
+        throw ConfigError("language must be auto, en, ru, or uk");
     }
     if (config.status_page_port == 0U) {
         throw ConfigError("status_page_port must be between 1 and 65535");
@@ -313,6 +353,56 @@ void validate_config(const AppConfig& config) {
         "trace", "debug", "info", "warning", "error", "critical"};
     if (!valid_log_levels.contains(config.log_level)) {
         throw ConfigError("log_level is invalid");
+    }
+}
+
+std::size_t effective_queue_limit(const AppConfig& config) noexcept {
+    return config.send_queue_mode == "auto"
+               ? 4U * 1024U * 1024U
+               : static_cast<std::size_t>(config.send_queue_limit_bytes);
+}
+
+std::uint16_t client_port_search_end(const std::uint16_t preferred) noexcept {
+    return static_cast<std::uint16_t>(std::min(65535U, static_cast<unsigned>(preferred) + 100U));
+}
+
+std::string serialize_config(const AppConfig& config) {
+    validate_config(config);
+    return config_json(config).dump(2) + '\n';
+}
+
+void save_config(const std::filesystem::path& path, const AppConfig& config) {
+    const std::string contents = serialize_config(config);
+    std::error_code error;
+    if (std::filesystem::exists(path, error)) {
+        auto backup = path;
+        backup += L".bak";
+        if (!std::filesystem::exists(backup, error) &&
+            !std::filesystem::copy_file(path, backup, std::filesystem::copy_options::none, error)) {
+            throw ConfigError("Cannot back up configuration: " + error.message());
+        }
+    }
+    if (error) {
+        throw ConfigError("Cannot inspect configuration: " + error.message());
+    }
+    auto temporary = path;
+    temporary += L".tmp." + std::to_wstring(GetCurrentProcessId());
+    // CREATE_NEW prevents replacing an unrelated file left by another writer.
+    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        throw ConfigError("Cannot create temporary configuration file");
+    }
+    DWORD written{};
+    const bool saved = WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()),
+                                 &written, nullptr) != FALSE &&
+                       written == contents.size() && FlushFileBuffers(file) != FALSE;
+    const bool closed = CloseHandle(file) != FALSE;
+    if (!saved || !closed ||
+        !MoveFileExW(temporary.c_str(), path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temporary.c_str());
+        throw ConfigError("Cannot atomically save configuration");
     }
 }
 

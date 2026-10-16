@@ -122,15 +122,15 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     before << before_input.rdbuf();
     const nlohmann::json document = nlohmann::json::parse(before.str());
     REQUIRE(document.size() == 19U);
-    REQUIRE(document.contains("steam_app_id"));
-    REQUIRE(document.contains("expected_project_id"));
+    REQUIRE_FALSE(document.contains("steam_app_id"));
+    REQUIRE_FALSE(document.contains("expected_project_id"));
     REQUIRE(document.contains("lobby_type"));
     REQUIRE(document.at("connection_type") == "TCP");
     REQUIRE(document.contains("target_host"));
     REQUIRE(document.contains("target_port"));
-    REQUIRE(document.contains("client_bind_host"));
-    REQUIRE(document.contains("client_port_range_start"));
-    REQUIRE(document.contains("client_port_range_end"));
+    REQUIRE_FALSE(document.contains("client_bind_host"));
+    REQUIRE(document.contains("client_port"));
+    REQUIRE_FALSE(document.contains("client_port_range_end"));
     REQUIRE(document.contains("max_clients"));
     REQUIRE(document.contains("steam_virtual_port"));
     REQUIRE(document.contains("pop_fallback_attempts"));
@@ -169,4 +169,53 @@ TEST_CASE("Unknown configuration key is rejected") {
 TEST_CASE("Client capacity is limited to eight") {
     REQUIRE_THROWS_AS(steam_tunnel::parse_config(R"({"max_clients":9})"),
                       steam_tunnel::ConfigError);
+}
+
+TEST_CASE("Legacy configuration migrates without losing custom queue and port settings") {
+    const auto config = steam_tunnel::parse_config(R"({"steam_app_id":480,
+        "client_port_range_start":65000,"client_port_range_end":65010,
+        "send_queue_limit_bytes":65536})");
+    REQUIRE(config.client_port == 65000U);
+    REQUIRE(config.send_queue_mode == "manual");
+    REQUIRE(steam_tunnel::effective_queue_limit(config) == 65536U);
+    REQUIRE(steam_tunnel::parse_config(steam_tunnel::serialize_config(config)) == config);
+    REQUIRE(steam_tunnel::client_port_search_end(65000) == 65100U);
+    REQUIRE(steam_tunnel::client_port_search_end(65500) == 65535U);
+    REQUIRE(steam_tunnel::client_port_search_end(65535) == 65535U);
+}
+
+TEST_CASE("New editable settings reject unsafe values and preserve automatic defaults") {
+    REQUIRE(steam_tunnel::effective_queue_limit(steam_tunnel::parse_config("{}")) == 4194304U);
+    REQUIRE(steam_tunnel::parse_config(R"({"lobby_type":"private","language":"uk"})").language ==
+            "uk");
+    for (const auto text :
+         {R"({"relay_mode":"manual"})", R"({"relay_pop":"../iad"})", R"({"language":"xx"})",
+          R"({"send_queue_mode":"dynamic"})", R"({"client_port":0})", R"({"steam_app_id":481})",
+          R"({"send_queue_limit_bytes":67108865})", R"({"target_port":18446744073709551615})"}) {
+        REQUIRE_THROWS_AS(steam_tunnel::parse_config(text), steam_tunnel::ConfigError);
+    }
+}
+
+TEST_CASE("Atomic settings saves preserve the original backup across repeated writes") {
+    auto path =
+        std::filesystem::temp_directory_path() /
+        ("steam-tunnel-save-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    auto backup = path;
+    backup += ".bak";
+    steam_tunnel::create_default_config_if_missing(path);
+    auto config = steam_tunnel::load_config(path);
+    config.language = "ru";
+    steam_tunnel::save_config(path, config);
+    REQUIRE(steam_tunnel::load_config(path).language == "ru");
+    REQUIRE(steam_tunnel::load_config(backup).language == "auto");
+    config.language = "uk";
+    steam_tunnel::save_config(path, config);
+    REQUIRE(steam_tunnel::load_config(path).language == "uk");
+    REQUIRE(steam_tunnel::load_config(backup).language == "auto");
+    config.client_port = 0;
+    REQUIRE_THROWS_AS(steam_tunnel::save_config(path, config), steam_tunnel::ConfigError);
+    REQUIRE(steam_tunnel::load_config(path).language == "uk");
+    std::filesystem::remove(path);
+    std::filesystem::remove(backup);
 }

@@ -762,7 +762,7 @@ class Application::Impl final {
             .target_port = config_.target_port,
             .handshake_timeout = std::chrono::seconds{config_.handshake_timeout_seconds},
             .idle_timeout = std::chrono::seconds{config_.idle_timeout_seconds},
-            .queue_limit_bytes = static_cast<std::size_t>(config_.send_queue_limit_bytes),
+            .queue_limit_bytes = effective_queue_limit(config_),
         };
     }
 
@@ -848,8 +848,8 @@ class Application::Impl final {
             ClientListenerOptions{
                 .connection_type = config_.connection_type,
                 .bind_host = config_.client_bind_host,
-                .range_start = config_.client_port_range_start,
-                .range_end = config_.client_port_range_end,
+                .range_start = config_.client_port,
+                .range_end = client_port_search_end(config_.client_port),
                 .port_override = options_.local_port,
                 .udp_endpoint_idle_timeout =
                     std::chrono::seconds{config_.idle_timeout_seconds},
