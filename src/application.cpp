@@ -20,6 +20,7 @@
 
 #include <Windows.h>
 #include <conio.h>
+#include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
@@ -148,6 +149,7 @@ class Application::Impl final {
         const RuntimePaths paths = resolve_runtime_paths(options.config_path);
         create_default_config_if_missing(paths.config);
         config_ = load_config(paths.config);
+        saved_config_ = config_;
         if (options.target_host) {
             config_.target_host = *options.target_host;
         }
@@ -254,6 +256,7 @@ class Application::Impl final {
     }
 
     void stop_session() {
+        session_reset_pending_ = false;
         // Drain cancellation handlers before reusing ports or destroying transport callbacks.
         client_delivery_.store({});
         if (client_listeners_)
@@ -272,6 +275,8 @@ class Application::Impl final {
             steam_transport_->shutdown();
         if (lobby_manager_)
             lobby_manager_->leave_lobby();
+        if (steam_runtime_)
+            SteamFriends()->ClearRichPresence();
         {
             std::scoped_lock lock{pending_close_mutex_};
             pending_transport_closes_.clear();
@@ -297,6 +302,7 @@ class Application::Impl final {
         join_in_progress_ = false;
         role_ = Command::gui;
         phase_ = "choose";
+        config_ = saved_config_;
         io_context_.restart();
         if (!stop_requested_)
             start_io_threads();
@@ -366,8 +372,16 @@ class Application::Impl final {
         status_http_server_ = std::make_shared<StatusHttpServer>(
             http_io_context_, web_root,
             [this] { return status_snapshot_.load(std::memory_order_acquire); },
-            [this](const std::uint64_t steam_id) { return enqueue_kick_request(steam_id); });
-        const std::uint16_t selected_port = status_http_server_->start(config_.status_page_port);
+            [this](const std::uint64_t steam_id) { return enqueue_kick_request(steam_id); },
+            [this](ControlCommand command) { return enqueue_command(std::move(command)); });
+        std::uint16_t selected_port{};
+        try {
+            selected_port = status_http_server_->start(config_.status_page_port);
+        } catch (const StatusHttpServerError&) {
+            if (!gui_mode_)
+                throw;
+            selected_port = status_http_server_->start(0);
+        }
         http_work_guard_.emplace(asio::make_work_guard(http_io_context_));
         http_thread_ = std::jthread{[this] { http_io_context_.run(); }};
         std::cout << "Status page: http://127.0.0.1:" << selected_port << "/\n";
@@ -411,6 +425,238 @@ class Application::Impl final {
             spdlog::warn("Could not open the local status page in the default browser: {}",
                          error.what());
         }
+    }
+
+    void fill_control_snapshot(StatusSnapshot& snapshot) const {
+        snapshot.config = saved_config_;
+        snapshot.config_revision = config_revision_;
+        snapshot.operations = command_results_;
+        snapshot.busy = snapshot.busy || !active_command_.empty();
+        if (status_http_server_)
+            snapshot.ui_url =
+                "http://127.0.0.1:" + std::to_string(status_http_server_->port()) + "/";
+        if (steam_transport_) {
+            nlohmann::json pops = nlohmann::json::array();
+            for (const auto& pop : steam_transport_->ranked_relay_pops())
+                pops.push_back({{"code", pop.code}, {"ping_ms", pop.direct_ping_ms}});
+            snapshot.relays_json = pops.dump();
+            snapshot.relay_measuring =
+                steam_transport_->relay_network_status().ping_measurement_in_progress;
+        }
+    }
+
+    bool enqueue_command(ControlCommand command) {
+        std::scoped_lock lock{command_mutex_};
+        if (stop_requested_ || pending_commands_.size() >= 32U)
+            return false;
+        if (std::ranges::none_of(pending_commands_,
+                                 [&](const auto& c) { return c.id == command.id; }))
+            pending_commands_.push_back(std::move(command));
+        return true;
+    }
+
+    void complete_command(std::string code = {}, std::string detail = {}) {
+        if (active_command_.empty())
+            return;
+        for (auto& result : command_results_) {
+            if (result.id == active_command_) {
+                result.state = code.empty() ? "succeeded" : "failed";
+                result.error_code = std::move(code);
+                result.detail = std::move(detail);
+                break;
+            }
+        }
+        active_command_.clear();
+    }
+
+    std::shared_ptr<StatusHttpServer> prepare_http_port(const AppConfig& next) {
+        if (!status_http_server_ || next.status_page_port == saved_config_.status_page_port)
+            return {};
+        const auto paths = resolve_runtime_paths(options_.config_path);
+        auto server = std::make_shared<StatusHttpServer>(
+            http_io_context_, paths.status_web_root, [this] { return status_snapshot_.load(); },
+            [this](std::uint64_t id) { return enqueue_kick_request(id); },
+            [this](ControlCommand c) { return enqueue_command(std::move(c)); });
+        static_cast<void>(server->start(next.status_page_port));
+        return server;
+    }
+
+    void persist_settings(const AppConfig& next) {
+        if (next == saved_config_)
+            return;
+        auto server = prepare_http_port(next);
+        try {
+            save_config(config_path_, next);
+        } catch (...) {
+            if (server)
+                server->stop();
+            throw;
+        }
+        if (server) {
+            old_http_servers_.push_back(
+                {status_http_server_, std::chrono::steady_clock::now() + std::chrono::seconds{10}});
+            status_http_server_ = std::move(server);
+        }
+        saved_config_ = next;
+        ++config_revision_;
+        spdlog::set_level(next.log_level == "warning" ? spdlog::level::warn
+                                                      : spdlog::level::from_str(next.log_level));
+    }
+
+    void drain_commands() {
+        std::vector<ControlCommand> commands;
+        {
+            std::scoped_lock lock{command_mutex_};
+            commands.swap(pending_commands_);
+        }
+        for (auto& command : commands) {
+            if (std::ranges::any_of(command_results_,
+                                    [&](const auto& r) { return r.id == command.id; }))
+                continue;
+            const bool cancelling = command.action == ControlAction::cancel ||
+                                    command.action == ControlAction::leave ||
+                                    command.action == ControlAction::shutdown;
+            if (!active_command_.empty() && !cancelling) {
+                command_results_.push_back({command.id, "failed", "busy", {}});
+                continue;
+            }
+            if (cancelling)
+                complete_command("cancelled");
+            command_results_.push_back({command.id});
+            active_command_ = command.id;
+            if (command_results_.size() > 64U)
+                command_results_.erase(command_results_.begin());
+            try {
+                if (command.config && command.revision != config_revision_) {
+                    complete_command("settings_conflict");
+                    continue;
+                }
+                const auto old_role = role_;
+                const auto lobby_id = lobby_manager_ ? lobby_manager_->lobby_id() : 0U;
+                const bool connected = lobby_id != 0U;
+                if ((command.action == ControlAction::host ||
+                     command.action == ControlAction::join ||
+                     command.action == ControlAction::client) &&
+                    connected && !command.confirmed) {
+                    complete_command("confirmation_required");
+                    continue;
+                }
+                if (command.action == ControlAction::apply) {
+                    const auto next = *command.config;
+                    const bool interrupts =
+                        connected &&
+                        settings_interrupt_session(saved_config_, next, role_ == Command::host);
+                    if (interrupts && !command.confirmed) {
+                        complete_command("confirmation_required");
+                        continue;
+                    }
+                    persist_settings(next);
+                    if (interrupts) {
+                        stop_session();
+                        config_ = next;
+                        role_ = old_role;
+                        if (role_ == Command::host)
+                            start_host();
+                        else
+                            request_client_join(lobby_id);
+                    } else {
+                        // Keep active protocol and CLI overrides until the corresponding setting is
+                        // edited.
+                        config_.log_level = next.log_level;
+                        config_.language = next.language;
+                        if (!connected)
+                            config_ = next;
+                        complete_command();
+                    }
+                } else if (command.action == ControlAction::client) {
+                    if (lobby_manager_ && lobby_manager_->busy()) {
+                        complete_command("busy");
+                        continue;
+                    }
+                    if (command.config)
+                        persist_settings(*command.config);
+                    stop_session();
+                    role_ = Command::client;
+                    phase_ = "client";
+                    complete_command();
+                } else if (command.action == ControlAction::host ||
+                           command.action == ControlAction::join) {
+                    initialize_steam();
+                    if (lobby_manager_->busy()) {
+                        complete_command("busy");
+                        continue;
+                    }
+                    if (command.config)
+                        persist_settings(*command.config);
+                    stop_session();
+                    last_error_code_.clear();
+                    last_error_detail_.clear();
+                    pending_invite_ = 0;
+                    if (command.action == ControlAction::host) {
+                        role_ = Command::host;
+                        start_host();
+                    } else {
+                        role_ = Command::client;
+                        if (command.action == ControlAction::join)
+                            request_client_join(command.lobby_id);
+                        else {
+                            phase_ = "client";
+                            complete_command();
+                        }
+                    }
+                } else if (cancelling) {
+                    stop_session();
+                    pending_invite_ = 0;
+                    last_error_code_.clear();
+                    last_error_detail_.clear();
+                    if (command.action == ControlAction::shutdown) {
+                        shutdown_deadline_ =
+                            std::chrono::steady_clock::now() + std::chrono::milliseconds{250};
+                        phase_ = "stopping";
+                    }
+                    complete_command();
+                } else if (command.action == ControlAction::retry_steam) {
+                    initialize_steam();
+                    complete_command();
+                } else if (command.action == ControlAction::relays) {
+                    initialize_steam();
+                    steam_transport_->prepare_relay_pop_discovery();
+                    complete_command();
+                } else if (command.action == ControlAction::decline_invite) {
+                    pending_invite_ = 0;
+                    complete_command();
+                } else if (command.action == ControlAction::kick) {
+                    if (role_ != Command::host || !lobby_manager_ ||
+                        !lobby_manager_->is_member(command.lobby_id) ||
+                        command.lobby_id == steam_runtime_->current_user_id())
+                        complete_command("host_only");
+                    else {
+                        static_cast<void>(enqueue_kick_request(command.lobby_id));
+                        complete_command();
+                    }
+                }
+            } catch (const std::exception& error) {
+                complete_command("operation_failed", error.what());
+                last_error_code_ = steam_runtime_ ? "operation_failed" : "steam_unavailable";
+                last_error_detail_ = error.what();
+            }
+            publish_status_snapshot();
+        }
+        const auto now = std::chrono::steady_clock::now();
+        while (command_results_.size() > 64U) {
+            const auto old = std::ranges::find_if(
+                command_results_, [this](const auto& r) { return r.id != active_command_; });
+            command_results_.erase(old);
+        }
+        for (auto it = old_http_servers_.begin(); it != old_http_servers_.end();) {
+            if (now >= it->second) {
+                it->first->stop();
+                it = old_http_servers_.erase(it);
+            } else
+                ++it;
+        }
+        if (shutdown_deadline_ && now >= *shutdown_deadline_)
+            stop_requested_ = true;
     }
 
     std::string cached_nickname(const std::uint64_t steam_id) {
@@ -527,6 +773,7 @@ class Application::Impl final {
             snapshot.phase = phase_;
             snapshot.error_code = last_error_code_;
             snapshot.error_detail = last_error_detail_;
+            fill_control_snapshot(snapshot);
             status_snapshot_.store(std::make_shared<const StatusSnapshot>(std::move(snapshot)));
             next_status_snapshot_ = std::chrono::steady_clock::now() + status_snapshot_interval;
             return;
@@ -561,6 +808,7 @@ class Application::Impl final {
         snapshot.pending_lobby_id = pending_invite_;
         snapshot.local_port = client_listeners_ ? client_listeners_->port() : 0U;
         snapshot.busy = join_in_progress_ || lobby_manager_->busy();
+        fill_control_snapshot(snapshot);
         snapshot.players.reserve(displayed_members.size());
 
         for (const std::uint64_t steam_id : displayed_members) {
@@ -707,6 +955,7 @@ class Application::Impl final {
                     spdlog::info("Lobby {} created for up to {} clients", lobby_id,
                                  config_.max_clients);
                     phase_ = "lobby";
+                    complete_command();
                     publish_status_snapshot();
                     schedule_status_page_open();
                     SteamFriends()->SetRichPresence(
@@ -989,6 +1238,7 @@ class Application::Impl final {
             });
 
         client_delivery_.store(client_listeners_);
+        complete_command();
         client_reconnect_attempt_ = 0U;
         pop_fallback_active_ = false;
         pop_discovery_deadline_.reset();
@@ -1367,6 +1617,7 @@ class Application::Impl final {
 
     void main_loop() {
         while (!stop_requested_) {
+            drain_commands();
             if (steam_runtime_)
                 steam_runtime_->run_callbacks();
             if (session_reset_pending_) {
@@ -1405,6 +1656,7 @@ class Application::Impl final {
 
     void fail(std::string message) {
         if (gui_mode_) {
+            complete_command("session_failed", message);
             last_error_code_ = "session_failed";
             last_error_detail_ = std::move(message);
             spdlog::error("{}", last_error_detail_);
@@ -1491,6 +1743,15 @@ class Application::Impl final {
     std::jthread http_thread_;
     std::atomic<std::shared_ptr<ClientListeners>> client_delivery_;
     AppConfig config_;
+    AppConfig saved_config_;
+    std::uint64_t config_revision_{1};
+    std::mutex command_mutex_;
+    std::vector<ControlCommand> pending_commands_;
+    std::vector<ControlResult> command_results_;
+    std::string active_command_;
+    std::optional<std::chrono::steady_clock::time_point> shutdown_deadline_;
+    std::vector<std::pair<std::shared_ptr<StatusHttpServer>, std::chrono::steady_clock::time_point>>
+        old_http_servers_;
     std::atomic_bool stop_requested_{};
     int exit_code_{};
     std::string fatal_error_;

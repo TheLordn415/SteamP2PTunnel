@@ -27,6 +27,7 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
   public:
     using SnapshotProvider = std::function<std::shared_ptr<const StatusSnapshot>()>;
     using KickHandler = std::function<bool(std::uint64_t)>;
+    using ControlHandler = std::function<bool(ControlCommand)>;
 
     /**
      * @brief Constructs an inactive loopback server.
@@ -36,7 +37,8 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
      * @param kick_handler Thread-safe handler that queues a validated Host kick request.
      */
     StatusHttpServer(asio::io_context& io_context, std::filesystem::path web_root,
-                     SnapshotProvider snapshot_provider, KickHandler kick_handler = {});
+                     SnapshotProvider snapshot_provider, KickHandler kick_handler = {},
+                     ControlHandler control_handler = {});
 
     /**
      * @brief Binds 127.0.0.1 and begins accepting HTTP connections.
@@ -64,6 +66,8 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
     std::filesystem::path web_root_;
     SnapshotProvider snapshot_provider_;
     KickHandler kick_handler_;
+    ControlHandler control_handler_;
+    std::string control_token_;
     std::shared_ptr<const std::string> index_html_;
     std::shared_ptr<const std::string> styles_css_;
     std::shared_ptr<const std::string> app_js_;

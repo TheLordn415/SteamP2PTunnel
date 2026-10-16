@@ -1,15 +1,18 @@
 #include "steam_tunnel/status_http_server.hpp"
+#include "steam_tunnel/session_nonce.hpp"
 
 #include <asio/buffer.hpp>
 #include <asio/dispatch.hpp>
 #include <asio/error.hpp>
+#include <asio/read.hpp>
 #include <asio/read_until.hpp>
+#include <asio/steady_timer.hpp>
 #include <asio/streambuf.hpp>
 #include <asio/write.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -17,6 +20,7 @@
 #include <istream>
 #include <limits>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -60,18 +64,18 @@ std::shared_ptr<const std::string> read_asset(const std::filesystem::path& web_r
 std::string make_response(const int status, const std::string_view reason,
                           const std::string_view content_type, const std::string_view body) {
     std::ostringstream response;
-    response
-        << "HTTP/1.1 " << status << ' ' << reason << "\r\n"
-        << "Content-Type: " << content_type << "\r\n"
-        << "Content-Length: " << body.size() << "\r\n"
-        << "Cache-Control: no-store\r\n"
-        << "Connection: close\r\n"
-        << "X-Content-Type-Options: nosniff\r\n"
-        << "X-Frame-Options: DENY\r\n"
-        << "Referrer-Policy: no-referrer\r\n"
-        << "Content-Security-Policy: default-src 'none'; script-src 'self'; "
-           "style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\r\n"
-        << body;
+    response << "HTTP/1.1 " << status << ' ' << reason << "\r\n"
+             << "Content-Type: " << content_type << "\r\n"
+             << "Content-Length: " << body.size() << "\r\n"
+             << "Cache-Control: no-store\r\n"
+             << "Connection: close\r\n"
+             << "X-Content-Type-Options: nosniff\r\n"
+             << "X-Frame-Options: DENY\r\n"
+             << "Referrer-Policy: no-referrer\r\n"
+             << "Content-Security-Policy: default-src 'none'; script-src 'self'; "
+                "style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri "
+                "'none'; frame-ancestors 'none'\r\n\r\n"
+             << body;
     return response.str();
 }
 
@@ -86,8 +90,8 @@ std::string_view trim_ascii_whitespace(std::string_view value) {
     while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
         value.remove_prefix(1U);
     }
-    while (!value.empty() && (value.back() == ' ' || value.back() == '\t' ||
-                              value.back() == '\r')) {
+    while (!value.empty() &&
+           (value.back() == ' ' || value.back() == '\t' || value.back() == '\r')) {
         value.remove_suffix(1U);
     }
     return value;
@@ -96,11 +100,17 @@ std::string_view trim_ascii_whitespace(std::string_view value) {
 struct RequestHeaders {
     bool kick_control{};
     bool loopback_host{};
+    bool valid{true};
+    std::size_t content_length{};
+    std::string origin;
+    std::string token;
+    std::string content_type;
 };
 
-RequestHeaders parse_request_headers(std::istream& request) {
+RequestHeaders parse_request_headers(std::istream& request, const std::uint16_t port) {
     RequestHeaders result;
     std::size_t host_header_count{};
+    std::size_t length_count{}, origin_count{}, token_count{};
     std::string line;
     while (std::getline(request, line)) {
         if (line == "\r" || line.empty()) {
@@ -108,6 +118,7 @@ RequestHeaders parse_request_headers(std::istream& request) {
         }
         const std::size_t separator = line.find(':');
         if (separator == std::string::npos) {
+            result.valid = false;
             continue;
         }
         const std::string name = lowercase_ascii(line.substr(0U, separator));
@@ -120,8 +131,28 @@ RequestHeaders parse_request_headers(std::istream& request) {
             ++host_header_count;
             result.loopback_host =
                 host_header_count == 1U &&
-                (value == "127.0.0.1" || value.starts_with("127.0.0.1:"));
+                (value == "127.0.0.1" || value == "127.0.0.1:" + std::to_string(port));
         }
+        if (name == "content-length") {
+            const auto [end, error] =
+                std::from_chars(value.data(), value.data() + value.size(), result.content_length);
+            if (++length_count != 1U || error != std::errc{} || end != value.data() + value.size())
+                result.valid = false;
+        }
+        if (name == "transfer-encoding")
+            result.valid = false;
+        if (name == "origin") {
+            result.origin = value;
+            if (++origin_count != 1U)
+                result.valid = false;
+        }
+        if (name == "x-steam-tunnel-token") {
+            result.token = value;
+            if (++token_count != 1U)
+                result.valid = false;
+        }
+        if (name == "content-type")
+            result.content_type = value;
     }
     return result;
 }
@@ -147,150 +178,256 @@ std::optional<std::uint64_t> parse_kick_target(const std::string_view target) {
 
 class HttpSession final : public std::enable_shared_from_this<HttpSession> {
   public:
-    HttpSession(asio::ip::tcp::socket socket, StatusHttpServer::SnapshotProvider snapshot_provider,
-                StatusHttpServer::KickHandler kick_handler,
-                std::shared_ptr<const std::string> index_html,
-                std::shared_ptr<const std::string> styles_css,
-                std::shared_ptr<const std::string> app_js)
-        : socket_{std::move(socket)}, request_buffer_{maximum_request_header_size},
-          snapshot_provider_{std::move(snapshot_provider)}, kick_handler_{std::move(kick_handler)},
-          index_html_{std::move(index_html)}, styles_css_{std::move(styles_css)},
-          app_js_{std::move(app_js)} {}
+    HttpSession(asio::ip::tcp::socket socket, StatusHttpServer::SnapshotProvider provider,
+                StatusHttpServer::KickHandler kick, StatusHttpServer::ControlHandler control,
+                std::string token, std::filesystem::path root,
+                std::shared_ptr<const std::string> html, std::shared_ptr<const std::string> css,
+                std::shared_ptr<const std::string> js)
+        : socket_{std::move(socket)}, timer_{socket_.get_executor()},
+          request_buffer_{maximum_request_header_size + maximum_body_size},
+          snapshot_provider_{std::move(provider)}, kick_handler_{std::move(kick)},
+          control_handler_{std::move(control)}, token_{std::move(token)},
+          web_root_{std::move(root)}, index_html_{std::move(html)}, styles_css_{std::move(css)},
+          app_js_{std::move(js)} {}
 
     void start() {
-        const std::shared_ptr<HttpSession> self = shared_from_this();
+        const auto self = shared_from_this();
+        timer_.expires_after(std::chrono::seconds{5});
+        timer_.async_wait([self](const std::error_code& error) {
+            if (!error) {
+                std::error_code ignored;
+                self->socket_.close(ignored);
+            }
+        });
         asio::async_read_until(socket_, request_buffer_, "\r\n\r\n",
-                               [self](const std::error_code& error, std::size_t) {
-                                   if (!error) {
-                                       self->handle_request();
+                               [self](const std::error_code& error, const std::size_t header_size) {
+                                   if (error) {
+                                       self->close();
+                                       return;
                                    }
+                                   if (header_size > maximum_request_header_size) {
+                                       self->reject(413, "request_too_large");
+                                       return;
+                                   }
+                                   self->read_headers();
                                });
     }
 
   private:
-    void handle_request() {
-        std::istream request{&request_buffer_};
-        std::string method;
-        std::string target;
-        std::string version;
-        request >> method >> target >> version;
-        request.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    static constexpr std::size_t maximum_body_size = 32768U;
 
-        if (method.empty() || target.empty() || (version != "HTTP/1.0" && version != "HTTP/1.1")) {
-            send(make_response(400, "Bad Request", "application/json; charset=utf-8",
-                               R"({"error":"invalid request"})"));
-            return;
-        }
-        if (method == "POST") {
-            handle_post(target, parse_request_headers(request));
-            return;
-        }
-        if (method != "GET") {
-            send(make_response(405, "Method Not Allowed", "application/json; charset=utf-8",
-                               R"({"error":"method not allowed"})"));
-            return;
-        }
-        if (target == "/" || target == "/index.html") {
-            send(make_response(200, "OK", "text/html; charset=utf-8", *index_html_));
-            return;
-        }
-        if (target == "/styles.css") {
-            send(make_response(200, "OK", "text/css; charset=utf-8", *styles_css_));
-            return;
-        }
-        if (target == "/app.js") {
-            send(make_response(200, "OK", "text/javascript; charset=utf-8", *app_js_));
-            return;
-        }
-        if (target == "/api/status") {
-            const std::shared_ptr<const StatusSnapshot> snapshot = snapshot_provider_();
-            if (!snapshot) {
-                send(make_response(503, "Service Unavailable", "application/json; charset=utf-8",
-                                   R"({"error":"status unavailable"})"));
-                return;
-            }
-            send(make_response(200, "OK", "application/json; charset=utf-8",
-                               serialize_status_snapshot(*snapshot)));
-            return;
-        }
-        send(make_response(404, "Not Found", "application/json; charset=utf-8",
-                           R"({"error":"not found"})"));
+    void close() {
+        std::error_code ignored;
+        timer_.cancel(ignored);
+        socket_.close(ignored);
     }
 
-    void handle_post(const std::string_view target, const RequestHeaders& headers) {
-        const std::optional<std::uint64_t> steam_id = parse_kick_target(target);
-        if (!steam_id) {
-            send(make_response(404, "Not Found", "application/json; charset=utf-8",
-                               R"({"error":"not found"})"));
-            return;
-        }
-        if (!headers.kick_control || !headers.loopback_host) {
-            send(make_response(403, "Forbidden", "application/json; charset=utf-8",
-                               R"({"error":"local control headers required"})"));
-            return;
-        }
+    void reject(const int status, const std::string_view code) {
+        const auto reason = status == 400   ? "Bad Request"
+                            : status == 403 ? "Forbidden"
+                            : status == 404 ? "Not Found"
+                            : status == 405 ? "Method Not Allowed"
+                            : status == 413 ? "Payload Too Large"
+                                            : "Service Unavailable";
+        send(make_response(status, reason, "application/json; charset=utf-8",
+                           nlohmann::json{{"error", code}}.dump()));
+    }
 
-        const std::shared_ptr<const StatusSnapshot> snapshot = snapshot_provider_();
+    void read_headers() {
+        std::istream input{&request_buffer_};
+        std::string version, trailing, line;
+        std::getline(input, line);
+        std::istringstream first{line};
+        first >> method_ >> target_ >> version;
+        if (method_.empty() || target_.empty() || (first >> trailing) ||
+            (version != "HTTP/1.1" && version != "HTTP/1.0")) {
+            reject(400, "invalid_request");
+            return;
+        }
+        headers_ = parse_request_headers(input, socket_.local_endpoint().port());
+        if (!headers_.valid) {
+            reject(400, "invalid_headers");
+            return;
+        }
+        if (!headers_.loopback_host) {
+            reject(403, "invalid_host");
+            return;
+        }
+        if (headers_.content_length > maximum_body_size) {
+            reject(413, "request_too_large");
+            return;
+        }
+        if (method_ == "POST" && target_ == "/api/commands") {
+            const auto origin =
+                "http://127.0.0.1:" + std::to_string(socket_.local_endpoint().port());
+            if (headers_.origin != origin || token_.empty() || headers_.token != token_) {
+                reject(403, "invalid_control_token");
+                return;
+            }
+            if (headers_.content_type != "application/json" || headers_.content_length == 0U) {
+                reject(400, "json_required");
+                return;
+            }
+        }
+        if (request_buffer_.size() < headers_.content_length) {
+            const auto self = shared_from_this();
+            asio::async_read(
+                socket_, request_buffer_,
+                asio::transfer_exactly(headers_.content_length - request_buffer_.size()),
+                [self](const std::error_code& error, std::size_t) {
+                    if (error)
+                        self->close();
+                    else
+                        self->handle_request();
+                });
+        } else
+            handle_request();
+    }
+
+    void handle_request() {
+        if (method_ == "POST") {
+            handle_post();
+            return;
+        }
+        if (method_ != "GET") {
+            reject(405, "method_not_allowed");
+            return;
+        }
+        if (target_ == "/" || target_ == "/index.html") {
+            asset("text/html", *index_html_);
+            return;
+        }
+        if (target_ == "/styles.css") {
+            asset("text/css", *styles_css_);
+            return;
+        }
+        if (target_ == "/app.js") {
+            asset("text/javascript", *app_js_);
+            return;
+        }
+        if (target_ == "/flags/en.svg" || target_ == "/flags/ru.svg" ||
+            target_ == "/flags/uk.svg") {
+            try {
+                asset("image/svg+xml", *read_asset(web_root_, std::string_view{target_}.substr(1)));
+            } catch (const StatusHttpServerError&) {
+                reject(404, "not_found");
+            }
+            return;
+        }
+        if (target_ != "/api/status" && target_ != "/api/bootstrap" && target_ != "/api/config" &&
+            target_ != "/api/relays") {
+            reject(404, "not_found");
+            return;
+        }
+        const auto snapshot = snapshot_provider_();
         if (!snapshot) {
-            send(make_response(503, "Service Unavailable", "application/json; charset=utf-8",
-                               R"({"error":"status unavailable"})"));
+            reject(503, "status_unavailable");
+            return;
+        }
+        auto document = nlohmann::json::parse(serialize_status_snapshot(*snapshot));
+        if (target_ == "/api/bootstrap")
+            document["control_token"] = token_;
+        if (target_ == "/api/config")
+            document = {{"config", document["config"]}, {"revision", snapshot->config_revision}};
+        if (target_ == "/api/relays")
+            document = {{"relays", document["relays"]}, {"measuring", snapshot->relay_measuring}};
+        asset("application/json", document.dump());
+    }
+
+    void handle_post() {
+        if (target_ == "/api/commands") {
+            std::string body(headers_.content_length, '\0');
+            std::istream input{&request_buffer_};
+            input.read(body.data(), static_cast<std::streamsize>(body.size()));
+            try {
+                auto command = parse_control_command(body);
+                const auto id = command.id;
+                if (!control_handler_ || !control_handler_(std::move(command))) {
+                    reject(503, "queue_full");
+                    return;
+                }
+                send(make_response(202, "Accepted", "application/json; charset=utf-8",
+                                   nlohmann::json{{"id", id}, {"status", "accepted"}}.dump()));
+            } catch (const ConfigError& error) {
+                send(make_response(
+                    400, "Bad Request", "application/json; charset=utf-8",
+                    nlohmann::json{{"error", "invalid_settings"}, {"detail", error.what()}}
+                        .dump()));
+            }
+            return;
+        }
+        const auto id = parse_kick_target(target_);
+        if (!id) {
+            reject(404, "not_found");
+            return;
+        }
+        if (!headers_.kick_control ||
+            (!headers_.origin.empty() &&
+             headers_.origin !=
+                 "http://127.0.0.1:" + std::to_string(socket_.local_endpoint().port()))) {
+            reject(403, "local_control_required");
+            return;
+        }
+        const auto snapshot = snapshot_provider_();
+        if (!snapshot) {
+            reject(503, "status_unavailable");
             return;
         }
         if (snapshot->mode != "host" || snapshot->lobby_id == 0U) {
-            send(make_response(403, "Forbidden", "application/json; charset=utf-8",
-                               R"({"error":"host control only"})"));
+            reject(403, "host_only");
             return;
         }
-        const auto player = std::ranges::find_if(snapshot->players, [steam_id](const auto& item) {
-            return item.steam_id == *steam_id;
-        });
+        const auto player = std::ranges::find_if(snapshot->players,
+                                                 [id](const auto& p) { return p.steam_id == *id; });
         if (player == snapshot->players.end()) {
-            send(make_response(404, "Not Found", "application/json; charset=utf-8",
-                               R"({"error":"player not found"})"));
+            reject(404, "player_not_found");
             return;
         }
         if (player->host || !player->lobby_member ||
             player->connection_state == PlayerConnectionState::kicked) {
-            send(make_response(403, "Forbidden", "application/json; charset=utf-8",
-                               R"({"error":"player cannot be kicked"})"));
+            reject(403, "player_cannot_be_kicked");
             return;
         }
-        if (!kick_handler_ || !kick_handler_(*steam_id)) {
-            send(make_response(503, "Service Unavailable", "application/json; charset=utf-8",
-                               R"({"error":"control queue unavailable"})"));
+        if (!kick_handler_ || !kick_handler_(*id)) {
+            reject(503, "queue_full");
             return;
         }
         send(make_response(202, "Accepted", "application/json; charset=utf-8",
                            R"({"status":"accepted"})"));
     }
 
+    void asset(const std::string_view type, const std::string_view body) {
+        send(make_response(200, "OK", std::string{type} + "; charset=utf-8", body));
+    }
+
     void send(std::string response) {
-        const std::shared_ptr<std::string> owned =
-            std::make_shared<std::string>(std::move(response));
-        const std::shared_ptr<HttpSession> self = shared_from_this();
+        const auto owned = std::make_shared<std::string>(std::move(response));
+        const auto self = shared_from_this();
         asio::async_write(socket_, asio::buffer(*owned),
-                          [self, owned](const std::error_code&, std::size_t) {
-                              std::error_code ignored;
-                              self->socket_.shutdown(asio::ip::tcp::socket::shutdown_both, ignored);
-                              self->socket_.close(ignored);
-                          });
+                          [self, owned](const std::error_code&, std::size_t) { self->close(); });
     }
 
     asio::ip::tcp::socket socket_;
+    asio::steady_timer timer_;
     asio::streambuf request_buffer_;
     StatusHttpServer::SnapshotProvider snapshot_provider_;
     StatusHttpServer::KickHandler kick_handler_;
-    std::shared_ptr<const std::string> index_html_;
-    std::shared_ptr<const std::string> styles_css_;
-    std::shared_ptr<const std::string> app_js_;
+    StatusHttpServer::ControlHandler control_handler_;
+    std::string token_;
+    std::filesystem::path web_root_;
+    std::shared_ptr<const std::string> index_html_, styles_css_, app_js_;
+    RequestHeaders headers_;
+    std::string method_, target_;
 };
-
 } // namespace
 
 StatusHttpServer::StatusHttpServer(asio::io_context& io_context, std::filesystem::path web_root,
-                                   SnapshotProvider snapshot_provider, KickHandler kick_handler)
+                                   SnapshotProvider snapshot_provider, KickHandler kick_handler,
+                                   ControlHandler control_handler)
     : strand_{asio::make_strand(io_context)}, acceptor_{strand_}, web_root_{std::move(web_root)},
-      snapshot_provider_{std::move(snapshot_provider)}, kick_handler_{std::move(kick_handler)} {
+      snapshot_provider_{std::move(snapshot_provider)}, kick_handler_{std::move(kick_handler)},
+      control_handler_{std::move(control_handler)},
+      control_token_{encode_session_nonce(generate_session_nonce())} {
     if (web_root_.empty()) {
         throw std::invalid_argument("Status HTTP server requires a web asset directory");
     }
@@ -360,8 +497,9 @@ void StatusHttpServer::accept_next() {
         }
         if (!error) {
             std::make_shared<HttpSession>(std::move(socket), self->snapshot_provider_,
-                                          self->kick_handler_, self->index_html_, self->styles_css_,
-                                          self->app_js_)
+                                          self->kick_handler_, self->control_handler_,
+                                          self->control_token_, self->web_root_, self->index_html_,
+                                          self->styles_css_, self->app_js_)
                 ->start();
         }
         if (error != asio::error::operation_aborted) {

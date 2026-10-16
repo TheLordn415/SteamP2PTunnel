@@ -30,6 +30,13 @@ std::string serialize_status_snapshot(const StatusSnapshot& snapshot) {
     using Json = nlohmann::json;
 
     Json players = Json::array();
+    Json operations = Json::array();
+    for (const auto& operation : snapshot.operations) {
+        operations.push_back({{"id", operation.id},
+                              {"state", operation.state},
+                              {"error_code", operation.error_code},
+                              {"detail", operation.detail}});
+    }
     for (const PlayerStatus& player : snapshot.players) {
         players.push_back({
             {"steam_id", std::to_string(player.steam_id)},
@@ -87,6 +94,13 @@ std::string serialize_status_snapshot(const StatusSnapshot& snapshot) {
              {"nickname", snapshot.local_nickname},
          }},
         {"players", std::move(players)},
+        {"config", Json::parse(serialize_config(snapshot.config))},
+        {"config_revision", snapshot.config_revision},
+        {"effective_queue_limit_bytes", effective_queue_limit(snapshot.config)},
+        {"operations", std::move(operations)},
+        {"relays", Json::parse(snapshot.relays_json)},
+        {"relay_measuring", snapshot.relay_measuring},
+        {"ui_url", snapshot.ui_url},
         {"generated_at_unix_ms", generated_at},
     };
     return document.dump();

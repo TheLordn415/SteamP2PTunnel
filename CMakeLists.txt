@@ -30,6 +30,7 @@ add_library(steam_tunnel_core STATIC
     src/client_listeners.cpp
     src/cli.cpp
     src/config.cpp
+    src/control.cpp
     src/repeated_event_throttle.cpp
     src/runtime_paths.cpp
     src/session_event_logger.cpp
@@ -160,6 +161,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     add_executable(steam_tunnel_unit_tests
         tests/cli_tests.cpp
         tests/config_tests.cpp
+        tests/control_tests.cpp
         tests/lobby_metadata_tests.cpp
         tests/repeated_event_throttle_tests.cpp
         tests/runtime_paths_tests.cpp

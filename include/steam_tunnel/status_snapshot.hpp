@@ -1,5 +1,7 @@
 #pragma once
 
+#include "steam_tunnel/control.hpp"
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -69,6 +71,12 @@ struct StatusSnapshot {
     std::uint64_t pending_lobby_id{};
     std::uint16_t local_port{};
     bool busy{};
+    std::uint64_t config_revision{1};
+    AppConfig config;
+    std::vector<ControlResult> operations;
+    std::string relays_json{"[]"};
+    bool relay_measuring{};
+    std::string ui_url;
 };
 
 /**

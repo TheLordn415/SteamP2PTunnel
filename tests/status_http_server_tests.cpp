@@ -6,6 +6,7 @@
 #include <asio/read.hpp>
 #include <asio/write.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <array>
 #include <atomic>
@@ -54,14 +55,14 @@ class TemporaryWebRoot final {
 };
 
 std::string request(const std::uint16_t port, const std::string& target,
-                    const std::string_view method = "GET",
-                    const std::string_view headers = {}) {
+                    const std::string_view method = "GET", const std::string_view headers = {},
+                    const std::string_view body = {}) {
     asio::io_context io_context;
     asio::ip::tcp::socket socket{io_context};
     socket.connect({asio::ip::address_v4::loopback(), port});
     const std::string message = std::string{method} + " " + target +
-                                " HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
-                                std::string{headers} + "\r\n";
+                                " HTTP/1.1\r\nHost: 127.0.0.1\r\n" + std::string{headers} + "\r\n" +
+                                std::string{body};
     asio::write(socket, asio::buffer(message));
 
     std::string response;
@@ -79,6 +80,71 @@ std::string request(const std::uint16_t port, const std::string& target,
 }
 
 } // namespace
+
+TEST_CASE("JSON controls require an origin and token and read fragmented bodies") {
+    asio::io_context io;
+    TemporaryWebRoot root;
+    auto snapshot = std::make_shared<steam_tunnel::StatusSnapshot>();
+    std::atomic_uint accepted{};
+    const auto server = std::make_shared<steam_tunnel::StatusHttpServer>(
+        io, root.path(), [snapshot] { return snapshot; },
+        steam_tunnel::StatusHttpServer::KickHandler{},
+        [&](steam_tunnel::ControlCommand c) {
+            if (c.action == steam_tunnel::ControlAction::leave)
+                ++accepted;
+            return true;
+        });
+    const auto port = server->start(0);
+    std::jthread thread{[&] { io.run(); }};
+    struct Cleanup {
+        std::shared_ptr<steam_tunnel::StatusHttpServer> server;
+        asio::io_context& io;
+        ~Cleanup() {
+            server->stop();
+            io.stop();
+        }
+    } cleanup{server, io};
+    const auto response = request(port, "/api/bootstrap");
+    const auto json = nlohmann::json::parse(response.substr(response.find("\r\n\r\n") + 4));
+    const auto token = json.at("control_token").get<std::string>();
+    REQUIRE(token.size() == 32U);
+    const std::string body = R"({"action":"leave","id":"fragmented"})";
+    const auto content =
+        "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
+    const auto auth = "Origin: http://127.0.0.1:" + std::to_string(port) +
+                      "\r\nX-Steam-Tunnel-Token: " + token + "\r\n";
+    REQUIRE(request(port, "/api/commands", "POST", content, body).starts_with("HTTP/1.1 403"));
+    REQUIRE(request(port, "/api/commands", "POST",
+                    content + "Origin: https://attacker.example\r\nX-Steam-Tunnel-Token: " + token +
+                        "\r\n",
+                    body)
+                .starts_with("HTTP/1.1 403"));
+    REQUIRE(request(port, "/api/commands", "POST", content + auth + "Content-Length: 1\r\n", body)
+                .starts_with("HTTP/1.1 400"));
+    REQUIRE(request(port, "/api/commands", "POST", "Content-Length: 32769\r\n")
+                .starts_with("HTTP/1.1 413"));
+    REQUIRE(request(port, "/api/status", "GET", "Host: attacker.example\r\n")
+                .starts_with("HTTP/1.1 403"));
+    REQUIRE(accepted == 0U);
+    asio::io_context client_io;
+    asio::ip::tcp::socket socket{client_io};
+    socket.connect({asio::ip::address_v4::loopback(), port});
+    const auto headers =
+        "POST /api/commands HTTP/1.1\r\nHost: 127.0.0.1\r\n" + content + auth + "\r\n";
+    asio::write(socket, asio::buffer(headers));
+    asio::write(socket, asio::buffer(body.data(), 5U));
+    asio::write(socket, asio::buffer(body.data() + 5U, body.size() - 5U));
+    std::string reply;
+    std::array<char, 1024> bytes{};
+    std::error_code error;
+    while (!error) {
+        const auto count = socket.read_some(asio::buffer(bytes), error);
+        reply.append(bytes.data(), count);
+    }
+    REQUIRE(error == asio::error::eof);
+    REQUIRE(reply.starts_with("HTTP/1.1 202 Accepted"));
+    REQUIRE(accepted == 1U);
+}
 
 TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {
     asio::io_context io_context;
@@ -175,14 +241,13 @@ TEST_CASE("Status HTTP server accepts protected Host kick controls") {
     const std::uint16_t port = server->start(0U);
     std::jthread io_thread{[&] { io_context.run(); }};
 
-    const std::string rejected =
-        request(port, "/api/players/76561198000000001/kick", "POST");
+    const std::string rejected = request(port, "/api/players/76561198000000001/kick", "POST");
     REQUIRE(rejected.starts_with("HTTP/1.1 403 Forbidden"));
     REQUIRE(requested_id == 0U);
 
-    const std::string rebound_rejected = request(
-        port, "/api/players/76561198000000001/kick", "POST",
-        "Host: attacker.example\r\nX-Steam-Tunnel-Control: kick\r\n");
+    const std::string rebound_rejected =
+        request(port, "/api/players/76561198000000001/kick", "POST",
+                "Host: attacker.example\r\nX-Steam-Tunnel-Control: kick\r\n");
     REQUIRE(rebound_rejected.starts_with("HTTP/1.1 403 Forbidden"));
     REQUIRE(requested_id == 0U);
 
@@ -191,9 +256,8 @@ TEST_CASE("Status HTTP server accepts protected Host kick controls") {
     REQUIRE(accepted.starts_with("HTTP/1.1 202 Accepted"));
     REQUIRE(requested_id == 76561198000000001ULL);
 
-    const std::string owner_rejected = request(
-        port, "/api/players/76561198000000002/kick", "POST",
-        "X-Steam-Tunnel-Control: kick\r\n");
+    const std::string owner_rejected = request(port, "/api/players/76561198000000002/kick", "POST",
+                                               "X-Steam-Tunnel-Control: kick\r\n");
     REQUIRE(owner_rejected.starts_with("HTTP/1.1 403 Forbidden"));
 
     server->stop();
@@ -218,9 +282,8 @@ TEST_CASE("Status HTTP server prevents kick controls in Client mode") {
     const std::uint16_t port = server->start(0U);
     std::jthread io_thread{[&] { io_context.run(); }};
 
-    const std::string client_rejected = request(
-        port, "/api/players/76561198000000001/kick", "POST",
-        "X-Steam-Tunnel-Control: kick\r\n");
+    const std::string client_rejected = request(port, "/api/players/76561198000000001/kick", "POST",
+                                                "X-Steam-Tunnel-Control: kick\r\n");
     REQUIRE(client_rejected.starts_with("HTTP/1.1 403 Forbidden"));
 
     server->stop();
