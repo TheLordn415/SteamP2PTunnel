@@ -1,0 +1,415 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-16T01:36:49+00:00",
+  "title": "Design System: Steam P2P Tunnel",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "Steam Navy",
+        "tonalRamp": [
+          "oklch(15% 0.01451 266.91)",
+          "oklch(26% 0.01451 266.91)",
+          "oklch(38% 0.01451 266.91)",
+          "oklch(49% 0.01451 266.91)",
+          "oklch(61% 0.01451 266.91)",
+          "oklch(72% 0.01451 266.91)",
+          "oklch(84% 0.01451 266.91)",
+          "oklch(95% 0.01451 266.91)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Work Navy",
+        "tonalRamp": [
+          "oklch(15% 0.03492 254.06)",
+          "oklch(26% 0.03492 254.06)",
+          "oklch(38% 0.03492 254.06)",
+          "oklch(49% 0.03492 254.06)",
+          "oklch(61% 0.03492 254.06)",
+          "oklch(72% 0.03492 254.06)",
+          "oklch(84% 0.03492 254.06)",
+          "oklch(95% 0.03492 254.06)"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised Blue-Gray",
+        "tonalRamp": [
+          "oklch(15% 0.03985 249.14)",
+          "oklch(26% 0.03985 249.14)",
+          "oklch(38% 0.03985 249.14)",
+          "oklch(49% 0.03985 249.14)",
+          "oklch(61% 0.03985 249.14)",
+          "oklch(72% 0.03985 249.14)",
+          "oklch(84% 0.03985 249.14)",
+          "oklch(95% 0.03985 249.14)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Structural Slate",
+        "tonalRamp": [
+          "oklch(15% 0.03650 247.26)",
+          "oklch(26% 0.03650 247.26)",
+          "oklch(38% 0.03650 247.26)",
+          "oklch(49% 0.03650 247.26)",
+          "oklch(61% 0.03650 247.26)",
+          "oklch(72% 0.03650 247.26)",
+          "oklch(84% 0.03650 247.26)",
+          "oklch(95% 0.03650 247.26)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Pale Interface Ink",
+        "tonalRamp": [
+          "oklch(15% 0.01110 243.66)",
+          "oklch(26% 0.01110 243.66)",
+          "oklch(38% 0.01110 243.66)",
+          "oklch(49% 0.01110 243.66)",
+          "oklch(61% 0.01110 243.66)",
+          "oklch(72% 0.01110 243.66)",
+          "oklch(84% 0.01110 243.66)",
+          "oklch(95% 0.01110 243.66)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Supporting Blue-Gray",
+        "tonalRamp": [
+          "oklch(15% 0.03209 245.22)",
+          "oklch(26% 0.03209 245.22)",
+          "oklch(38% 0.03209 245.22)",
+          "oklch(49% 0.03209 245.22)",
+          "oklch(61% 0.03209 245.22)",
+          "oklch(72% 0.03209 245.22)",
+          "oklch(84% 0.03209 245.22)",
+          "oklch(95% 0.03209 245.22)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Steam Cyan",
+        "tonalRamp": [
+          "oklch(15% 0.11402 236.18)",
+          "oklch(26% 0.11402 236.18)",
+          "oklch(38% 0.11402 236.18)",
+          "oklch(49% 0.11402 236.18)",
+          "oklch(61% 0.11402 236.18)",
+          "oklch(72% 0.11402 236.18)",
+          "oklch(84% 0.11402 236.18)",
+          "oklch(95% 0.11402 236.18)"
+        ]
+      },
+      "accent-ink": {
+        "role": "primary",
+        "displayName": "Cyan Button Ink",
+        "tonalRamp": [
+          "oklch(15% 0.04255 248.68)",
+          "oklch(26% 0.04255 248.68)",
+          "oklch(38% 0.04255 248.68)",
+          "oklch(49% 0.04255 248.68)",
+          "oklch(61% 0.04255 248.68)",
+          "oklch(72% 0.04255 248.68)",
+          "oklch(84% 0.04255 248.68)",
+          "oklch(95% 0.04255 248.68)"
+        ]
+      },
+      "green": {
+        "role": "secondary",
+        "displayName": "Connection Green",
+        "tonalRamp": [
+          "oklch(15% 0.13366 130.44)",
+          "oklch(26% 0.13366 130.44)",
+          "oklch(38% 0.13366 130.44)",
+          "oklch(49% 0.13366 130.44)",
+          "oklch(61% 0.13366 130.44)",
+          "oklch(72% 0.13366 130.44)",
+          "oklch(84% 0.13366 130.44)",
+          "oklch(95% 0.13366 130.44)"
+        ]
+      },
+      "red": {
+        "role": "secondary",
+        "displayName": "Connection Red",
+        "tonalRamp": [
+          "oklch(15% 0.09462 28.05)",
+          "oklch(26% 0.09462 28.05)",
+          "oklch(38% 0.09462 28.05)",
+          "oklch(49% 0.09462 28.05)",
+          "oklch(61% 0.09462 28.05)",
+          "oklch(72% 0.09462 28.05)",
+          "oklch(84% 0.09462 28.05)",
+          "oklch(95% 0.09462 28.05)"
+        ]
+      },
+      "floating-surface": {
+        "role": "neutral",
+        "displayName": "Floating Slate",
+        "tonalRamp": [
+          "oklch(15% 0.05375 246.42)",
+          "oklch(26% 0.05375 246.42)",
+          "oklch(38% 0.05375 246.42)",
+          "oklch(49% 0.05375 246.42)",
+          "oklch(61% 0.05375 246.42)",
+          "oklch(72% 0.05375 246.42)",
+          "oklch(84% 0.05375 246.42)",
+          "oklch(95% 0.05375 246.42)"
+        ]
+      },
+      "field-line": {
+        "role": "neutral",
+        "displayName": "Field Slate",
+        "tonalRamp": [
+          "oklch(15% 0.04391 245.20)",
+          "oklch(26% 0.04391 245.20)",
+          "oklch(38% 0.04391 245.20)",
+          "oklch(49% 0.04391 245.20)",
+          "oklch(61% 0.04391 245.20)",
+          "oklch(72% 0.04391 245.20)",
+          "oklch(84% 0.04391 245.20)",
+          "oklch(95% 0.04391 245.20)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Page heading",
+        "purpose": "The responsive h1 for role, setup, progress, and lobby views."
+      },
+      "headline": {
+        "displayName": "Role name",
+        "purpose": "Role-card name, reduced to 22px at 460px and below."
+      },
+      "title": {
+        "displayName": "Section title",
+        "purpose": "Section and dialog h2 headings."
+      },
+      "body": {
+        "displayName": "Interface body",
+        "purpose": "Inherited Segoe UI text."
+      },
+      "label": {
+        "displayName": "Field label",
+        "purpose": "Visible field labels."
+      },
+      "action": {
+        "displayName": "Action label",
+        "purpose": "Primary and secondary button labels."
+      },
+      "supporting": {
+        "displayName": "Field hint",
+        "purpose": "Supporting field copy; other 13px interface copy inherits 1.5 line height."
+      },
+      "numeric": {
+        "displayName": "Copyable value",
+        "purpose": "Prominent Consolas identifier and endpoint values with tabular figures."
+      }
+    },
+    "shadows": [
+      {
+        "name": "floating-utility",
+        "value": "0 12px 28px #0006",
+        "purpose": "Language menu and bottom-centered toast."
+      },
+      {
+        "name": "modal",
+        "value": "0 24px 70px #0008",
+        "purpose": "Native modal dialogs."
+      }
+    ],
+    "motion": [
+      {
+        "name": "action-feedback",
+        "value": "transform 140ms ease-out, background 140ms ease-out",
+        "purpose": "Primary and secondary button state transitions."
+      },
+      {
+        "name": "field-border",
+        "value": "border-color 160ms ease-out",
+        "purpose": "Input and select hover-border response."
+      },
+      {
+        "name": "role-card",
+        "value": "border-color 180ms ease-out, background 180ms ease-out, transform 160ms ease-out",
+        "purpose": "Role-choice hover and press response."
+      },
+      {
+        "name": "press",
+        "value": "scale(0.975)",
+        "purpose": "Enabled button :active state."
+      },
+      {
+        "name": "connection-resolve",
+        "value": "transform 350ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Each path-line fill moves from scaleX(0) to scaleX(1) when connected."
+      },
+      {
+        "name": "dialog-enter",
+        "value": "160ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Native dialog enters from opacity 0 / translateY(6px) scale(0.985) to opacity 1 / translateY(0) scale(1)."
+      },
+      {
+        "name": "progress-spin",
+        "value": "spin 1s linear infinite",
+        "purpose": "32px operation spinner; explanatory text remains when animation is disabled."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "@media (prefers-reduced-motion: reduce)",
+        "purpose": "All elements and pseudo-elements disable animation and transition and use auto scroll behavior.",
+        "css": "@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }"
+      }
+    ],
+    "focus": {
+      "name": "shared-visible-focus",
+      "purpose": "Cyan 2px outline for keyboard focus, independent of hover. Controls offset 4px; summary and the participant scroll region retain the native zero offset.",
+      "css": "button, a, input, select { outline-offset: 4px; } button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .table-scroll:focus-visible { outline: 2px solid var(--accent); }",
+      "scrollRegion": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"players-heading\">"
+    },
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "760px"
+      },
+      {
+        "name": "narrow",
+        "value": "460px"
+      }
+    ],
+    "evidence": {
+      "sources": [
+        "web/styles.css",
+        "web/index.html",
+        "web/app.js",
+        "PRODUCT.md",
+        ".impeccable/surfaces/web-index-html.md"
+      ],
+      "visualSample": ".impeccable/review/mobile-keyboard.png",
+      "tonalRamps": "Synthesized OKLCH lightness previews, holding each extracted color hue/chroma constant; these are exploratory panel metadata, not additional application tokens.",
+      "limits": "This extraction documents source rules and the inspected screenshot. It does not independently establish browser computed-style values or real Steam connectivity. The earlier direction brief proposed #c7d5e0 primary ink; the shipped --ink value #e0e7ed is normative here. Component previews are framework-free visual samples; runtime clipboard, polling, dialogs, and tab navigation remain in web/app.js."
+    }
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "description": "The principal setup or Apply action; cyan fill, lightened hover, visible keyboard outline, and a brief press response.",
+      "html": "<button class=\"ds-primary\" type=\"button\">Create lobby</button>",
+      "css": ".ds-primary{font-family:\"Segoe UI\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:43px;border-radius:5px;padding:10px 19px;font-size:14px;line-height:1.5;font-weight:600;cursor:pointer;transition:transform 140ms ease-out,background 140ms ease-out;border:0;background:var(--accent,#66c0f4);color:var(--accent-ink,#102335)}.ds-primary:hover:not(:disabled){background:#91d4fa}.ds-primary:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-primary:active:not(:disabled){transform:scale(.975)}.ds-primary:disabled{opacity:.48;cursor:default}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "refersTo": "button-primary"
+    },
+    {
+      "name": "Secondary action",
+      "kind": "button",
+      "description": "A bordered companion action for canceling, leaving, or refreshing; retains the shared control geometry.",
+      "html": "<button class=\"ds-secondary\" type=\"button\">Leave lobby</button>",
+      "css": ".ds-secondary{font-family:\"Segoe UI\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:43px;border-radius:5px;padding:10px 19px;font-size:14px;line-height:1.5;font-weight:600;cursor:pointer;transition:transform 140ms ease-out,background 140ms ease-out;border:1px solid #587087;background:#23384c;color:var(--ink,#e0e7ed)}.ds-secondary:hover:not(:disabled){background:#304d65}.ds-secondary:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-secondary:active:not(:disabled){transform:scale(.975)}.ds-secondary:disabled{opacity:.48;cursor:default}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "refersTo": "button-secondary"
+    },
+    {
+      "name": "Quiet action",
+      "kind": "button",
+      "description": "Header, back, and low-emphasis controls. Copy actions reuse this geometry with cyan ink.",
+      "html": "<button class=\"ds-quiet\" type=\"button\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 7h16M4 17h16M8 4v6M16 14v6\"/></svg>Settings</button>",
+      "css": ".ds-quiet{font-family:\"Segoe UI\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;background:transparent;color:var(--muted,#a7bacb);padding:9px 10px;border-radius:6px;font-size:13px;line-height:1.5;cursor:pointer}.ds-quiet:hover:not(:disabled){background:#2a3a4b;color:var(--ink,#e0e7ed)}.ds-quiet:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-quiet:active:not(:disabled){transform:scale(.975)}.ds-quiet:disabled{opacity:.48;cursor:default}.ds-icon{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "refersTo": "button-quiet"
+    },
+    {
+      "name": "Labeled field",
+      "kind": "input",
+      "description": "Native number input with a dark well, brighter hover border, and a persistent visible keyboard outline.",
+      "html": "<label class=\"ds-label\"><span>Preferred local port</span><input class=\"ds-field\" type=\"number\" value=\"25565\" min=\"1\" max=\"65535\" step=\"1\" required><span class=\"ds-hint\">The actual address appears after connecting.</span></label>",
+      "css": ".ds-label{font-family:\"Segoe UI\",system-ui,sans-serif;display:flex;flex-direction:column;gap:8px;font-size:14px;font-weight:500;line-height:1.5;color:var(--ink,#e0e7ed);max-width:340px;min-width:0}.ds-field{font-family:\"Segoe UI\",system-ui,sans-serif;width:100%;min-width:0;height:44px;background:#111c28;color:var(--ink,#e0e7ed);border:1px solid #536b80;border-radius:5px;padding:9px 12px;font-size:14px;line-height:1.5;caret-color:var(--accent,#66c0f4);font-variant-numeric:tabular-nums;transition:border-color 160ms ease-out}.ds-field:hover{border-color:#7a9ab3}.ds-field:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-field[aria-invalid=\"true\"]{border-color:var(--red,#ffb0a5)}.ds-field:disabled{opacity:.5}.ds-hint{font-size:13px;line-height:1.55;font-weight:400;color:var(--muted,#a7bacb)}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "refersTo": "field"
+    },
+    {
+      "name": "Settings tabs",
+      "kind": "nav",
+      "description": "Selected tabs use cyan text and underline. Runtime code supplies a roving tab stop, panel association, and arrow/Home/End navigation; the preview is a visual sample.",
+      "html": "<div class=\"ds-tabs\" role=\"tablist\" aria-label=\"Settings\"><button type=\"button\" role=\"tab\" aria-selected=\"true\">Basic</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Network</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Advanced</button></div>",
+      "css": ".ds-tabs{display:flex;gap:24px;padding:0 30px;border-bottom:1px solid var(--line,#3b4d5e);background:var(--surface,#1b2838)}.ds-tabs button{font-family:\"Segoe UI\",system-ui,sans-serif;border:0;border-bottom:2px solid transparent;border-radius:0;padding:12px 0;background:none;color:var(--muted,#a7bacb);font-size:14px;line-height:1.5;cursor:pointer}.ds-tabs button:hover{cursor:pointer}.ds-tabs button[aria-selected=\"true\"]{border-color:var(--accent,#66c0f4);color:var(--accent,#66c0f4)}.ds-tabs button:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-tabs button:active{transform:scale(.975)}@media(max-width:760px){.ds-tabs{padding:0 22px;gap:22px}}@media(max-width:460px){.ds-tabs{gap:18px}.ds-tabs button{font-size:13px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}"
+    },
+    {
+      "name": "Role card",
+      "kind": "card",
+      "description": "An entire role choice is one button. The mobile composition changes to a horizontal icon-and-text layout.",
+      "html": "<button class=\"ds-role\" type=\"button\"><svg class=\"ds-role-icon\" viewBox=\"0 0 48 48\" aria-hidden=\"true\"><rect x=\"8\" y=\"9\" width=\"32\" height=\"12\" rx=\"2\"/><rect x=\"8\" y=\"27\" width=\"32\" height=\"12\" rx=\"2\"/><path d=\"M14 15h1m-1 18h1m8-18h11m-11 18h11\"/></svg><span class=\"ds-role-name\">Host</span><span class=\"ds-role-description\">Share the server running on your computer.</span><span class=\"ds-role-action\">Set up a lobby</span></button>",
+      "css": ".ds-role{font-family:\"Segoe UI\",system-ui,sans-serif;color:var(--ink,#e0e7ed);background:var(--surface,#1b2838);border:1px solid var(--line,#3b4d5e);border-radius:var(--radius,12px);padding:28px;text-align:left;display:flex;flex-direction:column;align-items:flex-start;min-height:274px;max-width:340px;font-size:15px;line-height:1.5;cursor:pointer;transition:border-color 180ms ease-out,background 180ms ease-out,transform 160ms ease-out}.ds-role:hover{border-color:var(--accent,#66c0f4);background:#22364a}.ds-role:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-role:active{transform:scale(.975)}.ds-role-icon{width:44px;height:44px;color:var(--accent,#66c0f4);margin-bottom:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.ds-role-name{font-size:24px;font-weight:600}.ds-role-description{font-size:14px;color:var(--muted,#a7bacb);margin:9px 0 24px}.ds-role-action{color:var(--accent,#66c0f4);font-size:14px;margin-top:auto}@media(max-width:760px){.ds-role{padding:22px;min-height:260px}}@media(max-width:460px){.ds-role{min-height:0;display:grid;grid-template-columns:44px 1fr;gap:6px 18px;padding:23px}.ds-role-icon{grid-row:1/4;margin:3px 0 0}.ds-role-name{font-size:22px}.ds-role-description{margin:3px 0 8px;font-size:13px}.ds-role-action{grid-column:2}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "refersTo": "role-card"
+    },
+    {
+      "name": "Connection state labels",
+      "kind": "chip",
+      "description": "Text badges have no pill fill. A label accompanies every semantic color; intermediate, connected, and disconnected states are shown.",
+      "html": "<div class=\"ds-states\"><span class=\"ds-badge\">Connecting</span><span class=\"ds-badge ds-connected\">Active</span><span class=\"ds-badge ds-disconnected\">Disconnected</span></div>",
+      "css": ".ds-states{display:flex;gap:20px;flex-wrap:wrap}.ds-badge{font-family:\"Segoe UI\",system-ui,sans-serif;color:var(--accent,#66c0f4);font-size:12px;line-height:1.5;white-space:nowrap}.ds-connected{color:var(--green,#a4d374)}.ds-disconnected{color:var(--red,#ffb0a5)}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "refersTo": "status-connected"
+    },
+    {
+      "name": "Copyable endpoint strip",
+      "kind": "custom",
+      "description": "High-value identifiers stay prominent, wrap when necessary, and have a separate labeled copy control. Preview buttons reproduce visual states; clipboard behavior belongs to the application.",
+      "html": "<div class=\"ds-endpoints\"><div><span class=\"ds-field-label\">Lobby ID</span><div class=\"ds-copy-value\"><span class=\"ds-numeric\">109775241234567890</span><button class=\"ds-copy\" type=\"button\">Copy</button></div></div><div><span class=\"ds-field-label\">Game connection address</span><div class=\"ds-copy-value\"><span class=\"ds-numeric\">127.0.0.1:25565</span><button class=\"ds-copy\" type=\"button\">Copy</button></div></div></div>",
+      "css": ".ds-endpoints{font-family:\"Segoe UI\",system-ui,sans-serif;display:grid;grid-template-columns:1fr 1fr;gap:32px;background:var(--surface,#1b2838);color:var(--ink,#e0e7ed);padding:24px 28px;border-radius:var(--radius,12px);line-height:1.5}.ds-field-label{font-size:13px;color:var(--muted,#a7bacb)}.ds-copy-value{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:7px}.ds-numeric{font-family:Consolas,monospace;font-variant-numeric:tabular-nums;font-size:clamp(16px,1.7vw,21px);overflow-wrap:anywhere;min-width:0}.ds-copy{font-family:\"Segoe UI\",system-ui,sans-serif;border:0;background:transparent;color:var(--accent,#66c0f4);padding:9px 10px;border-radius:6px;font-size:13px;line-height:1.5;cursor:pointer;flex-shrink:0}.ds-copy:hover:not(:disabled){background:#2a3a4b;color:var(--ink,#e0e7ed)}.ds-copy:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-copy:active:not(:disabled){transform:scale(.975)}.ds-copy:disabled{opacity:.48;cursor:default}@media(max-width:760px){.ds-endpoints{grid-template-columns:1fr;gap:22px;padding:22px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "refersTo": "endpoint-strip"
+    },
+    {
+      "name": "Connection path",
+      "kind": "custom",
+      "description": "Local, Steam, and peer labels joined by two lines. The runtime toggles ds-connected on a state change; this sample shows the resolved state.",
+      "html": "<div class=\"ds-path ds-connected\"><span>You</span><span class=\"ds-path-line\"></span><span class=\"ds-path-steam\">Steam</span><span class=\"ds-path-line\"></span><span>Friend</span></div>",
+      "css": ".ds-path{font-family:\"Segoe UI\",system-ui,sans-serif;display:flex;gap:14px;align-items:center;color:var(--muted,#a7bacb);font-size:13px;line-height:1.5;margin:26px 2px 40px;min-width:0}.ds-path>span:not(.ds-path-line){max-width:27%;overflow-wrap:anywhere}.ds-path-line{height:1px;flex:1;background:#53687a;position:relative}.ds-path-line::after{content:\"\";position:absolute;inset:0;background:var(--green,#a4d374);transform:scaleX(0);transform-origin:left;transition:transform 350ms cubic-bezier(.16,1,.3,1)}.ds-connected .ds-path-line::after{transform:scaleX(1)}.ds-path-steam{color:var(--accent,#66c0f4);font-weight:600}@media(max-width:460px){.ds-path{gap:9px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}"
+    },
+    {
+      "name": "Participant table viewport",
+      "kind": "custom",
+      "description": "A named, focusable region retains a wide diagnostics table and horizontal keyboard scrolling on small screens.",
+      "html": "<div class=\"ds-table-scroll\" tabindex=\"0\" role=\"region\" aria-label=\"Players\"><table class=\"ds-table\"><thead><tr><th>Player</th><th>Connection</th><th>Ping</th><th>Quality</th><th>Traffic</th><th>Queue</th><th>Relay</th></tr></thead><tbody><tr><td><div class=\"ds-player-name\">Example player</div><span class=\"ds-player-meta\">Client · 76561198000000001</span></td><td><span class=\"ds-connected-badge\">Active</span><span class=\"ds-channel-meta\">TCP: Active · UDP: Active</span></td><td>34 ms</td><td>100%</td><td>12 KiB / 40 KiB</td><td>0 B / 4 MiB</td><td>waw</td></tr></tbody></table></div>",
+      "css": ".ds-table-scroll{font-family:\"Segoe UI\",system-ui,sans-serif;width:100%;overflow-x:auto;margin-top:18px;border-radius:8px;background:var(--surface,#1b2838);color:var(--ink,#e0e7ed);line-height:1.5;scrollbar-width:thin;scrollbar-color:#536b80 #172433}.ds-table-scroll:focus-visible{outline:2px solid var(--accent,#66c0f4)}.ds-table{width:100%;border-collapse:collapse;text-align:left;min-width:900px}.ds-table th,.ds-table td{padding:16px 17px;border-bottom:1px solid #34485a}.ds-table th{font-size:12px;font-weight:500;color:var(--muted,#a7bacb);white-space:nowrap;background:#213247}.ds-table td{font-size:13px;vertical-align:middle}.ds-table td:not(:first-child){font-variant-numeric:tabular-nums}.ds-table tbody tr:last-child td{border:0}.ds-player-name{font-weight:600;font-size:14px;max-width:180px;overflow-wrap:anywhere}.ds-player-meta,.ds-channel-meta{display:block;color:var(--muted,#a7bacb);font-size:11px;margin-top:4px}.ds-connected-badge{color:var(--green,#a4d374);font-size:12px;white-space:nowrap}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Steam-dark working interface",
+    "overview": "The approved Steam-inspired direction uses a navy shell, blue-gray work surfaces, cyan interaction, and familiar Windows text. It is calm and practical: the visual hierarchy makes a usable address, a setup action, and the current connection state easy to find. This name describes the approved world; no separate metaphor workshop was performed.\n\nWork surfaces remain flat and compact, with enough internal space for labels, translated explanations, and readable diagnostics. Larger endpoint values and stable numeric columns give operational data its own hierarchy. Motion acknowledges an action or a real state change and respects reduced-motion preferences.",
+    "keyCharacteristics": [
+      "Navy tonal layers with cyan actions and focus.",
+      "Segoe UI interface text and Consolas endpoint values.",
+      "Compact native controls, soft rectangular surfaces, and inline SVG icons.",
+      "Explicit textual status alongside green or red state color.",
+      "Responsive forms and a keyboard-accessible scrolling participant table."
+    ],
+    "rules": [
+      {
+        "name": "The Action and State Rule",
+        "body": "Cyan identifies interaction and focus; green and red identify connection or validation state and remain accompanied by text or a named control.",
+        "section": "colors"
+      },
+      {
+        "name": "The Stable Numbers Rule",
+        "body": "Use tabular figures for changing measurements and numeric inputs; reserve the monospace face for explicit identifiers, addresses, and technical details.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tonal Work Surface Rule",
+        "body": "Use surface color, spacing, and a border to organize ordinary work; reserve shadows for overlays that actually float above it.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do preserve the Steam navy, work-surface blue-gray, and cyan action relationship.",
+      "Do pair semantic status color with readable state text.",
+      "Do retain visible cyan keyboard focus on controls and the participant scroll region.",
+      "Do keep identifiers copyable, measurements stable, and labels usable in English, Russian, and Ukrainian.",
+      "Do apply the reduced-motion preference to purposeful transitions and progress animation."
+    ],
+    "donts": [
+      "Don't promote decorative metrics above the usable address and real session state.",
+      "Don't put ambient card shadows on ordinary work surfaces.",
+      "Don't replace the approved familiar interface type or local inline assets with hosted fonts, icon fonts, or a new visual identity.",
+      "Don't remove participant columns on narrow displays; keep the accessible scrolling table.",
+      "Don't treat fixture screenshots or UI checks as proof of real Steam connectivity."
+    ]
+  }
+}

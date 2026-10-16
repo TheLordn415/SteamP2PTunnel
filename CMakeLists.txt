@@ -117,6 +117,14 @@ target_link_libraries(steam-tunnel
         steam_tunnel_steam
 )
 set_target_properties(steam-tunnel PROPERTIES OUTPUT_NAME "steam-tunnel")
+set_property(TARGET steam-tunnel APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/styles.css"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/app.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/flags/en.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/flags/ru.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/flags/uk.svg"
+)
 
 if(MSVC)
     target_compile_options(steam-tunnel PRIVATE /W4 /permissive- /utf-8)
@@ -157,6 +165,13 @@ install(DIRECTORY web DESTINATION .)
 if(STEAM_TUNNEL_BUILD_TESTS)
     include(CTest)
     find_package(Catch2 3 CONFIG REQUIRED)
+
+    add_executable(steam_tunnel_ui_fixture tests/ui_fixture.cpp)
+    target_link_libraries(steam_tunnel_ui_fixture PRIVATE steam_tunnel_core)
+    if(MSVC)
+        target_compile_options(steam_tunnel_ui_fixture PRIVATE /W4 /permissive- /utf-8)
+        set_property(TARGET steam_tunnel_ui_fixture PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
 
     add_executable(steam_tunnel_unit_tests
         tests/cli_tests.cpp

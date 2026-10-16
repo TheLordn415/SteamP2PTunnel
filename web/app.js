@@ -1,173 +1,1287 @@
-const byId = (id) => document.getElementById(id);
+"use strict";
 
-const setText = (node, value) => {
-    node.textContent = value;
+const texts = {
+  settings: ["Settings", "Настройки", "Налаштування"],
+  chooseTitle: ["Choose your role", "Выберите режим", "Виберіть режим"],
+  chooseHint: [
+    "Share your local server or connect to a friend's lobby.",
+    "Поделитесь своим сервером или подключитесь к лобби друга.",
+    "Поділіться своїм сервером або приєднайтеся до лобі друга.",
+  ],
+  host: ["Host", "Хост", "Хост"],
+  client: ["Client", "Клиент", "Клієнт"],
+  hostHint: [
+    "Share the server running on your computer.",
+    "Откройте друзьям доступ к запущенному у вас серверу.",
+    "Надайте друзям доступ до запущеного у вас сервера.",
+  ],
+  clientHint: [
+    "Join using a Lobby ID or Steam invitation.",
+    "Подключитесь по Lobby ID или приглашению из Steam.",
+    "Приєднайтеся за Lobby ID або запрошенням зі Steam.",
+  ],
+  hostAction: ["Set up a lobby", "Настроить лобби", "Налаштувати лобі"],
+  clientAction: [
+    "Connect to a lobby",
+    "Подключиться к лобби",
+    "Приєднатися до лобі",
+  ],
+  localHint: [
+    "The interface runs locally. Keep the application running while you play.",
+    "Интерфейс работает локально. Оставьте программу запущенной во время игры.",
+    "Інтерфейс працює локально. Залиште програму запущеною під час гри.",
+  ],
+  back: ["Back", "Назад", "Назад"],
+  hostTitle: ["Create a lobby", "Создать лобби", "Створити лобі"],
+  hostSetupHint: [
+    "Start your game server first, then enter its port.",
+    "Сначала запустите игровой сервер, затем укажите его порт.",
+    "Спочатку запустіть ігровий сервер, потім укажіть його порт.",
+  ],
+  target_port: ["Server port", "Порт сервера", "Порт сервера"],
+  connection_type: ["Host protocol", "Протокол хоста", "Протокол хоста"],
+  lobby_type: ["Lobby access", "Доступ к лобби", "Доступ до лобі"],
+  friendsOnly: ["Friends only", "Только друзья", "Лише друзі"],
+  inviteOnly: ["By invitation", "По приглашению", "За запрошенням"],
+  targetHint: [
+    "Change the target address in Advanced settings.",
+    "Адрес целевого сервера можно изменить в дополнительных настройках.",
+    "Адресу цільового сервера можна змінити в додаткових налаштуваннях.",
+  ],
+  createLobby: ["Create lobby", "Создать лобби", "Створити лобі"],
+  clientTitle: [
+    "Connect to a lobby",
+    "Подключиться к лобби",
+    "Приєднатися до лобі",
+  ],
+  clientSetupHint: [
+    "Ask the host for the Lobby ID or accept their Steam invitation.",
+    "Узнайте Lobby ID у хоста или примите его приглашение в Steam.",
+    "Дізнайтеся Lobby ID у хоста або прийміть його запрошення у Steam.",
+  ],
+  client_port: [
+    "Preferred local port",
+    "Желаемый локальный порт",
+    "Бажаний локальний порт",
+  ],
+  portHint: [
+    "If occupied, we try the next 100 ports. The actual address appears after connecting.",
+    "Если порт занят, проверим следующие 100. Фактический адрес появится после подключения.",
+    "Якщо порт зайнятий, перевіримо наступні 100. Фактична адреса з’явиться після підключення.",
+  ],
+  joinLobby: ["Join lobby", "Присоединиться", "Приєднатися"],
+  waitingInvite: [
+    "Waiting for a Steam invitation",
+    "Ожидание приглашения из Steam",
+    "Очікування запрошення зі Steam",
+  ],
+  privateHint: [
+    "Private lobbies require a Steam invitation, even with a known ID.",
+    "Для закрытого лобби требуется приглашение Steam, даже если вы знаете его ID.",
+    "Для закритого лобі потрібне запрошення Steam, навіть якщо ви знаєте його ID.",
+  ],
+  progressHint: [
+    "Steam is establishing the session. You can cancel this operation.",
+    "Steam устанавливает соединение. Вы можете отменить операцию.",
+    "Steam установлює з’єднання. Ви можете скасувати операцію.",
+  ],
+  cancel: ["Cancel", "Отмена", "Скасувати"],
+  lobbyTitle: ["Your lobby", "Ваше лобби", "Ваше лобі"],
+  leaveLobby: ["Leave lobby", "Выйти из лобби", "Вийти з лобі"],
+  copy: ["Copy", "Копировать", "Копіювати"],
+  players: ["Players", "Игроки", "Гравці"],
+  openSteam: [
+    "Open Steam friends",
+    "Открыть друзей Steam",
+    "Відкрити друзів Steam",
+  ],
+  inviteHint: [
+    "Send invitations from Steam. The client application must already be running.",
+    "Отправляйте приглашения через Steam. Программа у клиента должна быть уже запущена.",
+    "Надсилайте запрошення через Steam. Програма у клієнта має бути вже запущена.",
+  ],
+  player: ["Player", "Игрок", "Гравець"],
+  connection: ["Connection", "Соединение", "З’єднання"],
+  quality: ["Quality", "Качество", "Якість"],
+  traffic: ["Traffic", "Трафик", "Трафік"],
+  queue: ["Queue", "Очередь", "Черга"],
+  relay: ["Relay", "Реле", "Реле"],
+  actions: ["Actions", "Действия", "Дії"],
+  emptyPlayers: [
+    "No other players have joined yet.",
+    "Другие игроки пока не присоединились.",
+    "Інші гравці ще не приєдналися.",
+  ],
+  connectingUI: [
+    "Connecting to the application…",
+    "Подключение к программе…",
+    "Підключення до програми…",
+  ],
+  quit: ["Quit application", "Завершить программу", "Завершити програму"],
+  settingsHint: [
+    "Changes are saved on this computer.",
+    "Изменения сохраняются на этом компьютере.",
+    "Зміни зберігаються на цьому комп’ютері.",
+  ],
+  close: ["Close", "Закрыть", "Закрити"],
+  basic: ["Basic", "Основные", "Основні"],
+  network: ["Network", "Сеть", "Мережа"],
+  advanced: ["Advanced", "Дополнительно", "Додатково"],
+  settingsConflict: [
+    "Settings changed in another tab. Reload them before applying changes.",
+    "Настройки изменились в другой вкладке. Загрузите их заново перед применением.",
+    "Налаштування змінилися в іншій вкладці. Завантажте їх знову перед застосуванням.",
+  ],
+  reloadSettings: [
+    "Reload settings",
+    "Загрузить настройки",
+    "Завантажити налаштування",
+  ],
+  language: ["Language", "Язык", "Мова"],
+  browserLanguage: [
+    "Browser language",
+    "По языку браузера",
+    "За мовою браузера",
+  ],
+  max_clients: ["Maximum clients", "Максимум клиентов", "Максимум клієнтів"],
+  auto_open_status_page: [
+    "Open browser at startup",
+    "Открывать браузер при запуске",
+    "Відкривати браузер під час запуску",
+  ],
+  hostPreferences: [
+    "Host preferences apply when hosting. Clients use the lobby's protocol.",
+    "Настройки хоста используются при создании лобби. При подключении протокол определяется лобби.",
+    "Налаштування хоста діють під час створення лобі. Під час приєднання протокол визначається лобі.",
+  ],
+  relay_mode: ["Routing", "Маршрутизация", "Маршрутизація"],
+  steamAuto: [
+    "Auto — Steam routing",
+    "Авто — маршрутизация Steam",
+    "Авто — маршрутизація Steam",
+  ],
+  manual: ["Manual", "Вручную", "Вручну"],
+  relay_pop: [
+    "Local relay POP",
+    "Локальный узел реле POP",
+    "Локальний вузол реле POP",
+  ],
+  refreshRelays: [
+    "Refresh relay measurements",
+    "Обновить измерения реле",
+    "Оновити вимірювання реле",
+  ],
+  relayHint: [
+    "Ping is measured to the relay, not to the host. Manual mode never silently switches to Auto.",
+    "Пинг измеряется до реле, а не до хоста. Ручной режим не переключается на «Авто» без вашего выбора.",
+    "Пінг вимірюється до реле, а не до хоста. Ручний режим не переходить на «Авто» без вашого вибору.",
+  ],
+  send_queue_mode: [
+    "Queue limit per connection",
+    "Лимит очереди на соединение",
+    "Ліміт черги на з’єднання",
+  ],
+  queueAuto: [
+    "Auto — recommended 4 MiB",
+    "Авто — рекомендуемые 4 МиБ",
+    "Авто — рекомендовані 4 МіБ",
+  ],
+  queueSize: ["Manual limit", "Ручной лимит", "Ручний ліміт"],
+  queueHint: [
+    "Buffer size, not bandwidth. Range: 32 KiB–64 MiB per connection; Steam reserves an extra 64 KiB for control messages.",
+    "Объём буфера, а не скорость. Диапазон: 32 КиБ–64 МиБ на соединение; Steam дополнительно резервирует 64 КиБ для управления.",
+    "Обсяг буфера, а не швидкість. Діапазон: 32 КіБ–64 МіБ на з’єднання; Steam додатково резервує 64 КіБ для керування.",
+  ],
+  target_host: [
+    "Target server address",
+    "Адрес целевого сервера",
+    "Адреса цільового сервера",
+  ],
+  steam_virtual_port: [
+    "Host virtual Steam port",
+    "Виртуальный порт Steam хоста",
+    "Віртуальний порт Steam хоста",
+  ],
+  pop_fallback_attempts: [
+    "Auto relay fallback attempts",
+    "Попытки резервных реле в «Авто»",
+    "Спроби резервних реле в «Авто»",
+  ],
+  handshake_timeout_seconds: [
+    "Handshake timeout, seconds",
+    "Тайм-аут подключения, секунды",
+    "Тайм-аут підключення, секунди",
+  ],
+  idle_timeout_seconds: [
+    "Idle timeout, seconds",
+    "Тайм-аут простоя, секунды",
+    "Тайм-аут простою, секунди",
+  ],
+  status_page_port: [
+    "Browser interface port",
+    "Порт браузерного интерфейса",
+    "Порт браузерного інтерфейсу",
+  ],
+  log_level: ["Log level", "Уровень логирования", "Рівень журналювання"],
+  status_page_enabled: [
+    "Enable status page in CLI mode",
+    "Включать страницу состояния в CLI",
+    "Вмикати сторінку стану в CLI",
+  ],
+  advancedHint: [
+    "The interface always runs in GUI mode. AppID 480 and the local bind address are fixed.",
+    "В режиме GUI интерфейс работает всегда. AppID 480 и локальный адрес привязки фиксированы.",
+    "У режимі GUI інтерфейс працює завжди. AppID 480 і локальна адреса прив’язки фіксовані.",
+  ],
+  apply: ["Apply", "Применить", "Застосувати"],
+  confirm: ["Confirm", "Подтвердить", "Підтвердити"],
+  technicalDetails: [
+    "Technical details",
+    "Технические сведения",
+    "Технічні відомості",
+  ],
+  retrySteam: [
+    "Retry Steam",
+    "Повторить подключение к Steam",
+    "Повторити підключення до Steam",
+  ],
+  offline: [
+    "The application is unavailable. Reopen it from the tray.",
+    "Программа недоступна. Откройте её заново через значок в трее.",
+    "Програма недоступна. Відкрийте її знову через значок у треї.",
+  ],
+  steam_unavailable: [
+    "Steam is unavailable. Start Steam, sign in, and retry.",
+    "Steam недоступен. Запустите Steam, войдите в аккаунт и повторите попытку.",
+    "Steam недоступний. Запустіть Steam, увійдіть в обліковий запис і повторіть спробу.",
+  ],
+  session_failed: [
+    "The session ended with an error. You can connect again.",
+    "Сессия завершилась с ошибкой. Вы можете подключиться снова.",
+    "Сесія завершилася з помилкою. Ви можете приєднатися знову.",
+  ],
+  operation_failed: [
+    "The operation failed. Review settings and try again.",
+    "Операция не выполнена. Проверьте настройки и повторите попытку.",
+    "Операцію не виконано. Перевірте налаштування та повторіть спробу.",
+  ],
+  invalid_settings: [
+    "Check the highlighted fields and allowed ranges.",
+    "Проверьте выделенные поля и допустимые значения.",
+    "Перевірте виділені поля та допустимі значення.",
+  ],
+  settings_conflict: [
+    "Settings changed in another tab. Reopen settings to load the latest values.",
+    "Настройки изменены в другой вкладке. Откройте настройки заново для загрузки актуальных значений.",
+    "Налаштування змінено в іншій вкладці. Відкрийте налаштування знову для завантаження актуальних значень.",
+  ],
+  confirmation_required: [
+    "This change requires confirmation.",
+    "Изменение требует подтверждения.",
+    "Зміна потребує підтвердження.",
+  ],
+  invalid_control_token: [
+    "The application restarted. Please repeat your action.",
+    "Программа была перезапущена. Повторите действие.",
+    "Програму було перезапущено. Повторіть дію.",
+  ],
+  queue_full: [
+    "The application is busy. Try again shortly.",
+    "Программа занята. Повторите попытку чуть позже.",
+    "Програма зайнята. Повторіть спробу трохи пізніше.",
+  ],
+  busy: [
+    "An operation is running. Wait or cancel it first.",
+    "Операция уже выполняется. Дождитесь завершения или отмените её.",
+    "Операція вже виконується. Дочекайтеся завершення або скасуйте її.",
+  ],
+  cancelled: [
+    "Operation cancelled.",
+    "Операция отменена.",
+    "Операцію скасовано.",
+  ],
+  host_only: [
+    "Only the lobby host can perform this action.",
+    "Действие доступно только хосту лобби.",
+    "Дія доступна лише хосту лобі.",
+  ],
+  relay_unavailable: [
+    "The selected relay is unavailable. Choose another POP or Auto.",
+    "Выбранное реле недоступно. Выберите другой POP или «Авто».",
+    "Вибране реле недоступне. Виберіть інший POP або «Авто».",
+  ],
+  unknown: ["Unknown", "Неизвестно", "Невідомо"],
+  creating: ["Creating the lobby…", "Создание лобби…", "Створення лобі…"],
+  joining: [
+    "Joining the lobby…",
+    "Подключение к лобби…",
+    "Приєднання до лобі…",
+  ],
+  stopping: [
+    "Stopping the application…",
+    "Завершение программы…",
+    "Завершення програми…",
+  ],
+  connected: ["Connected", "Подключён", "Підключений"],
+  active: ["Active", "Активен", "Активний"],
+  connecting: ["Connecting", "Подключение", "Підключення"],
+  waiting: ["Waiting for players", "Ожидание игроков", "Очікування гравців"],
+  waiting_for_lobby: [
+    "Waiting for a lobby",
+    "Ожидание лобби",
+    "Очікування лобі",
+  ],
+  creating_lobby: ["Creating lobby", "Создание лобби", "Створення лобі"],
+  lobby_only: ["In lobby", "В лобби", "У лобі"],
+  disconnected: ["Disconnected", "Отключён", "Відключений"],
+  kicked: ["Removed", "Исключён", "Виключений"],
+  disabled: ["Off", "Выкл.", "Вимк."],
+  idle: ["Idle", "Ожидание", "Очікування"],
+  opening: ["Opening", "Открытие", "Відкриття"],
+  error: ["Error", "Ошибка", "Помилка"],
+  localAddress: [
+    "Connect your game to",
+    "Адрес для подключения в игре",
+    "Адреса для підключення у грі",
+  ],
+  targetAddress: ["Shared server", "Целевой сервер", "Цільовий сервер"],
+  waitingPort: [
+    "Preparing local port…",
+    "Подготовка локального порта…",
+    "Підготовка локального порту…",
+  ],
+  you: ["You", "Вы", "Ви"],
+  peer: ["Host", "Хост", "Хост"],
+  copied: [
+    "Copied to clipboard",
+    "Скопировано в буфер обмена",
+    "Скопійовано до буфера обміну",
+  ],
+  copyFailed: [
+    "Select the address and copy it manually.",
+    "Выделите адрес и скопируйте его вручную.",
+    "Виділіть адресу та скопіюйте її вручну.",
+  ],
+  kick: ["Remove", "Исключить", "Виключити"],
+  kickTitle: ["Remove player?", "Исключить игрока?", "Виключити гравця?"],
+  kickMessage: [
+    "Their tunnel will close and they will be asked to leave the lobby.",
+    "Его туннель будет закрыт, а игрок получит запрос на выход из лобби.",
+    "Його тунель буде закрито, а гравець отримає запит на вихід із лобі.",
+  ],
+  leaveTitle: ["Leave this lobby?", "Выйти из лобби?", "Вийти з лобі?"],
+  leaveMessage: [
+    "Active game connections will close.",
+    "Текущие игровые соединения будут закрыты.",
+    "Поточні ігрові з’єднання буде закрито.",
+  ],
+  hostLeaveMessage: [
+    "The lobby and all client tunnels will close. Rejoining requires a new Lobby ID.",
+    "Лобби и туннели всех клиентов будут закрыты. Для нового подключения потребуется новый Lobby ID.",
+    "Лобі й тунелі всіх клієнтів буде закрито. Для нового підключення знадобиться новий Lobby ID.",
+  ],
+  quitTitle: [
+    "Quit the application?",
+    "Завершить программу?",
+    "Завершити програму?",
+  ],
+  quitMessage: [
+    "All tunnels will close. Closing only the browser keeps them running.",
+    "Все туннели будут закрыты. Закрытие только вкладки браузера сохраняет их работу.",
+    "Усі тунелі буде закрито. Закриття лише вкладки браузера зберігає їхню роботу.",
+  ],
+  discardTitle: [
+    "Discard changes?",
+    "Отбросить изменения?",
+    "Відкинути зміни?",
+  ],
+  discardMessage: [
+    "Your changes have not been applied.",
+    "Ваши изменения ещё не применены.",
+    "Ваші зміни ще не застосовано.",
+  ],
+  reconnectTitle: [
+    "Apply network changes?",
+    "Применить сетевые настройки?",
+    "Застосувати мережеві налаштування?",
+  ],
+  hostReconnect: [
+    "The current lobby will close and a NEW Lobby ID will be created. Clients need a new invitation or ID. Active game connections will be interrupted.",
+    "Текущее лобби закроется, и будет создан НОВЫЙ Lobby ID. Клиентам потребуются новые приглашения или ID. Игровые соединения прервутся.",
+    "Поточне лобі закриється, і буде створено НОВИЙ Lobby ID. Клієнтам знадобляться нові запрошення або ID. Ігрові з’єднання перервуться.",
+  ],
+  clientReconnect: [
+    "Your tunnel will reconnect to the current lobby. Active game connections will be interrupted.",
+    "Туннель переподключится к текущему лобби. Игровые соединения прервутся.",
+    "Тунель перепідключиться до поточного лобі. Ігрові з’єднання перервуться.",
+  ],
+  invitationTitle: [
+    "Join the invited lobby?",
+    "Войти в приглашённое лобби?",
+    "Увійти до запрошеного лобі?",
+  ],
+  invitationMessage: [
+    "The current session will close before joining lobby {id}.",
+    "Текущая сессия закроется перед входом в лобби {id}.",
+    "Поточна сесія закриється перед входом до лобі {id}.",
+  ],
+  saved: ["Settings saved", "Настройки сохранены", "Налаштування збережено"],
+  noChanges: ["No changes", "Нет изменений", "Немає змін"],
+  unsaved: ["Unsaved changes", "Есть изменения", "Є зміни"],
+  applying: ["Applying…", "Применение…", "Застосування…"],
+  measuring: [
+    "Measuring relay latency…",
+    "Измерение задержки до реле…",
+    "Вимірювання затримки до реле…",
+  ],
+  relayCount: [
+    "Available relay POPs: {count}",
+    "Доступные узлы реле: {count}",
+    "Доступні вузли реле: {count}",
+  ],
+  noRelays: [
+    "No reachable relays yet. Refresh after Steam connects.",
+    "Доступных реле пока нет. Обновите измерения после подключения к Steam.",
+    "Доступних реле ще немає. Оновіть вимірювання після підключення до Steam.",
+  ],
+  unavailable: ["Unavailable", "Недоступно", "Недоступно"],
+  validationTimeout: [
+    "Idle timeout must be at least the handshake timeout.",
+    "Тайм-аут простоя должен быть не меньше тайм-аута подключения.",
+    "Тайм-аут простою має бути не меншим за тайм-аут підключення.",
+  ],
+  validationQueue: [
+    "Queue limit must be between 32 KiB and 64 MiB.",
+    "Лимит очереди должен быть от 32 КиБ до 64 МиБ.",
+    "Ліміт черги має бути від 32 КіБ до 64 МіБ.",
+  ],
+  validationId: [
+    "Enter a valid 64-bit Lobby ID containing digits only.",
+    "Введите корректный 64-битный Lobby ID, состоящий только из цифр.",
+    "Уведіть коректний 64-бітний Lobby ID, що містить лише цифри.",
+  ],
+  requestTimeout: [
+    "The operation is still pending. Check its status or cancel it.",
+    "Операция ещё не завершена. Проверьте её состояние или отмените её.",
+    "Операцію ще не завершено. Перевірте її стан або скасуйте її.",
+  ],
+  upToDate: [
+    "Connected to the local application",
+    "Связь с локальной программой установлена",
+    "Зв’язок із локальною програмою встановлено",
+  ],
+  log_trace: ["Trace", "Трассировка", "Трасування"],
+  log_debug: ["Debug", "Отладка", "Налагодження"],
+  log_info: ["Info", "Информация", "Інформація"],
+  log_warning: ["Warning", "Предупреждения", "Попередження"],
+  log_error: ["Error", "Ошибки", "Помилки"],
+  log_critical: ["Critical", "Критические ошибки", "Критичні помилки"],
+  ping: ["Ping", "Пинг", "Пінг"],
+  unitMiB: ["MiB", "МиБ", "МіБ"],
+  unitKiB: ["KiB", "КиБ", "КіБ"],
+  bytes: ["B", "Б", "Б"],
+  drops: ["drops", "потери", "втрати"],
 };
 
-const formatBytes = (value) => {
-    if (value < 1024) {
-        return `${value} B`;
+const $ = (id) => document.getElementById(id);
+const names = {
+  en: "English",
+  ru: "Русский",
+  uk: "Українська",
+};
+const languageIndex = {
+  en: 0,
+  ru: 1,
+  uk: 2,
+};
+const detectLanguage = () =>
+  (navigator.languages || [navigator.language])
+    .map((v) => v.split("-")[0])
+    .find((v) => names[v]) || "en";
+let language = detectLanguage();
+const t = (key, values = {}) =>
+  Object.entries(values).reduce(
+    (s, [k, v]) => s.replaceAll(`{${k}}`, String(v)),
+    texts[key]?.[languageIndex[language]] || key,
+  );
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const same = (a, b) =>
+  JSON.stringify(
+    Object.keys(a)
+      .sort()
+      .map((k) => [k, a[k]]),
+  ) ===
+  JSON.stringify(
+    Object.keys(b)
+      .sort()
+      .map((k) => [k, b[k]]),
+  );
+let data = null,
+  token = "",
+  lastPhase = "",
+  view = "choose",
+  refreshing = false,
+  connectedUI = false;
+let draft = null,
+  baseline = null,
+  settingsRevision = 0,
+  applying = false,
+  seenInvite = "0",
+  toastTimer;
+const pending = new Map(),
+  rows = new Map();
+
+function localize() {
+  document.documentElement.lang = language;
+  $("open-settings").setAttribute("aria-label", t("settings"));
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    node.textContent = t(node.dataset.i18n);
+  });
+  $("language-label").textContent = names[language];
+  $("language-flag").src = `/flags/${language}.svg`;
+  $("language-button").setAttribute(
+    "aria-label",
+    `${t("language")}: ${names[language]}`,
+  );
+  document
+    .querySelectorAll("[data-language]")
+    .forEach((button) =>
+      button.setAttribute(
+        "aria-current",
+        String(button.dataset.language === language),
+      ),
+    );
+  document
+    .querySelectorAll('[data-setting="log_level"] option')
+    .forEach((option) => {
+      option.textContent = t(`log_${option.value}`);
+    });
+  document
+    .querySelector(".settings-tabs")
+    .setAttribute("aria-label", t("settings"));
+  $("queue-unit").setAttribute("aria-label", t("queueSize"));
+  [...$("queue-unit").options].forEach((option) => {
+    option.textContent = t(option.value === "1024" ? "unitKiB" : "unitMiB");
+  });
+  if (data) render(data);
+}
+function setView(next) {
+  view = next;
+  document.querySelectorAll("[data-view]").forEach((section) => {
+    section.hidden = section.dataset.view !== next;
+  });
+}
+function notify(message) {
+  $("toast").textContent = message;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    $("toast").hidden = true;
+  }, 4500);
+}
+function showError(error) {
+  if (error.code === "cancelled") return;
+  notify(t(error.code || "operation_failed"));
+  if (error.detail) {
+    $("runtime-error").hidden = false;
+    $("runtime-error-text").textContent = t(error.code || "operation_failed");
+    $("runtime-error-detail").textContent = error.detail;
+  }
+}
+function confirmAction(title, message) {
+  if ($("confirm-dialog").open) return Promise.resolve(false);
+  $("confirm-title").textContent = title;
+  $("confirm-message").textContent = message;
+  return new Promise((resolve) => {
+    const finish = (value) => {
+      $("confirm-dialog").close();
+      $("confirm-no").onclick = null;
+      $("confirm-yes").onclick = null;
+      resolve(value);
+    };
+    $("confirm-no").onclick = () => finish(false);
+    $("confirm-yes").onclick = () => finish(true);
+    $("confirm-dialog").oncancel = (event) => {
+      event.preventDefault();
+      finish(false);
+    };
+    $("confirm-dialog").showModal();
+    $("confirm-no").focus();
+  });
+}
+async function fetchJSON(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    cache: "no-store",
+    signal: AbortSignal.timeout(6000),
+  });
+  const result = await response.json();
+  if (!response.ok)
+    throw { code: result.error || "operation_failed", detail: result.detail };
+  return result;
+}
+async function command(action, extra = {}) {
+  const id = crypto.randomUUID();
+  let timer;
+  const completion = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      pending.delete(id);
+      reject({ code: "requestTimeout" });
+    }, 120000);
+    pending.set(id, { resolve, reject, timer });
+  });
+  // The result can arrive before the POST completes.
+  completion.catch(() => {});
+  try {
+    await fetchJSON("/api/commands", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Steam-Tunnel-Token": token,
+      },
+      body: JSON.stringify({ action, id, ...extra }),
+    });
+    await refresh();
+    return await completion;
+  } catch (error) {
+    clearTimeout(timer);
+    pending.delete(id);
+    if (error.code === "invalid_control_token") {
+      const boot = await fetchJSON("/api/bootstrap");
+      token = boot.control_token;
+      render(boot);
     }
-    if (value < 1048576) {
-        return `${(value / 1024).toFixed(1)} KiB`;
+    throw error;
+  }
+}
+function settleOperations(snapshot) {
+  for (const operation of snapshot.operations || []) {
+    const waiter = pending.get(operation.id);
+    if (!waiter || operation.state === "running") continue;
+    clearTimeout(waiter.timer);
+    pending.delete(operation.id);
+    if (operation.state === "succeeded") waiter.resolve(operation);
+    else
+      waiter.reject({ code: operation.error_code, detail: operation.detail });
+  }
+}
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const snapshot = await fetchJSON("/api/status");
+    connectedUI = true;
+    render(snapshot);
+    settleOperations(snapshot);
+    $("connection-lost").hidden = true;
+    $("health-text").textContent = t("upToDate");
+    $("health-dot").classList.remove("unavailable");
+  } catch (_) {
+    connectedUI = false;
+    $("connection-lost").hidden = false;
+    $("health-text").textContent = t("offline");
+    $("health-dot").classList.add("unavailable");
+  } finally {
+    refreshing = false;
+  }
+}
+async function poll() {
+  await refresh();
+  setTimeout(poll, 1000);
+}
+function bytes(value) {
+  if (value == null) return "—";
+  const unit = value >= 1048576 ? 1048576 : value >= 1024 ? 1024 : 1;
+  return `${new Intl.NumberFormat(language, {
+    maximumFractionDigits: unit === 1 ? 0 : 1,
+  }).format(value / unit)} ${t(
+    unit === 1048576 ? "unitMiB" : unit === 1024 ? "unitKiB" : "bytes",
+  )}`;
+}
+function renderPlayers(snapshot) {
+  const host = snapshot.application.mode === "host",
+    visible = new Set();
+  $("actions-header").hidden = !host;
+  for (const player of snapshot.players) {
+    visible.add(player.steam_id);
+    let entry = rows.get(player.steam_id);
+    if (!entry) {
+      const row = document.createElement("tr"),
+        cells = [];
+      for (let i = 0; i < 8; i++) {
+        const cell = document.createElement("td");
+        row.append(cell);
+        cells.push(cell);
+      }
+      const name = document.createElement("div"),
+        meta = document.createElement("div");
+      name.className = "player-name";
+      meta.className = "player-meta";
+      cells[0].append(name, meta);
+      const state = document.createElement("span"),
+        channels = document.createElement("span");
+      channels.className = "channel-meta";
+      cells[1].append(state, channels);
+      const traffic = document.createElement("span"),
+        udp = document.createElement("span");
+      udp.className = "channel-meta";
+      cells[4].append(traffic, udp);
+      entry = { row, cells, name, meta, state, channels, traffic, udp };
+      rows.set(player.steam_id, entry);
+      $("players").append(row);
     }
-    return `${(value / 1048576).toFixed(1)} MiB`;
-};
-
-const formatQuality = (value) => value == null ? "—" : `${Math.round(value * 100)}%`;
-
-const stateLabels = {
-    lobby_only: "В Lobby",
-    connecting: "Подключение",
-    connected: "Подключён",
-    active: "Активен",
-    disconnected: "Отключён",
-    kicked: "Исключён",
-};
-
-const channelStateLabels = {
-    disabled: "выкл",
-    idle: "ожидание",
-    opening: "открытие",
-    active: "активен",
-    error: "ошибка",
-};
-
-const pendingKicks = new Set();
-
-const appendCell = (row, value, className = "") => {
-    const cell = document.createElement("td");
-    cell.className = className;
-    setText(cell, value);
-    row.append(cell);
-    return cell;
-};
-
-const renderPlayer = (player, canManage) => {
-    const row = document.createElement("tr");
-    const identity = document.createElement("td");
-    const name = document.createElement("div");
-    name.className = "name";
-    setText(name, player.nickname || "unknown");
-    const steamId = document.createElement("div");
-    steamId.className = "steamid";
-    setText(steamId, player.steam_id);
-    identity.append(name, steamId);
-    row.append(identity);
-
-    appendCell(row, player.host ? "Host" : "Client");
-    const stateCell = appendCell(row, "");
-    const badge = document.createElement("span");
-    badge.className = `badge ${player.connection_state}`;
-    setText(badge, stateLabels[player.connection_state] || player.connection_state);
-    stateCell.append(badge);
-    const channels = document.createElement("div");
-    channels.className = "steamid";
-    setText(
-        channels,
-        `TCP: ${channelStateLabels[player.tcp_state] || player.tcp_state}; ` +
-        `UDP: ${channelStateLabels[player.udp_state] || player.udp_state}`,
-    );
-    stateCell.append(channels);
-    appendCell(row, player.ping_ms == null ? "—" : `${player.ping_ms} ms`, "ping");
-    appendCell(row, formatQuality(player.local_connection_quality));
-    const trafficCell = appendCell(
-        row,
-        `Σ ${formatBytes(player.bytes_sent)} / ${formatBytes(player.bytes_received)}`,
-    );
-    const trafficDetails = document.createElement("div");
-    trafficDetails.className = "steamid";
-    setText(
-        trafficDetails,
-        `TCP ${formatBytes(player.tcp_bytes_sent)} / ${formatBytes(player.tcp_bytes_received)}; ` +
-        `UDP ${formatBytes(player.udp_bytes_sent)} / ${formatBytes(player.udp_bytes_received)} ` +
-        `(${player.udp_datagrams_sent}/${player.udp_datagrams_received}, drops ${player.udp_dropped_datagrams})`,
-    );
-    trafficCell.append(trafficDetails);
-    appendCell(
-        row,
-        player.pending_reliable_bytes == null
-            ? "—"
-            : `R ${formatBytes(player.pending_reliable_bytes)} / U ${formatBytes(player.pending_unreliable_bytes || 0)}`,
-    );
-    if (canManage) {
-        const actions = appendCell(row, "", "actions");
-        if (player.host || player.connection_state === "kicked") {
-            setText(actions, "—");
-        } else {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "kick-button";
-            button.disabled = pendingKicks.has(player.steam_id);
-            setText(button, button.disabled ? "Исключение…" : "Кикнуть");
-            button.setAttribute("aria-label", `Исключить ${player.nickname || player.steam_id}`);
-            button.addEventListener("click", () => kickPlayer(player, button));
-            actions.append(button);
-        }
+    entry.name.textContent = player.nickname || t("unknown");
+    entry.meta.textContent = `${t(player.host ? "host" : "client")} · ${player.steam_id}`;
+    entry.state.className = `badge ${player.connection_state}`;
+    entry.state.textContent = t(player.connection_state);
+    entry.channels.textContent = `TCP: ${t(player.tcp_state)} · UDP: ${t(player.udp_state)}`;
+    entry.cells[2].textContent =
+      player.ping_ms == null ? "—" : `${player.ping_ms} ms`;
+    entry.cells[3].textContent =
+      player.local_connection_quality == null
+        ? "—"
+        : `${Math.round(player.local_connection_quality * 100)}%`;
+    entry.traffic.textContent = `↑ ${bytes(player.bytes_sent)} / ↓ ${bytes(player.bytes_received)}`;
+    entry.udp.textContent = `TCP ${bytes(player.tcp_bytes_sent)} / ${bytes(
+      player.tcp_bytes_received,
+    )} · UDP ${bytes(player.udp_bytes_sent)} / ${bytes(
+      player.udp_bytes_received,
+    )} (${player.udp_datagrams_sent}/${
+      player.udp_datagrams_received
+    }; ${t("drops")}: ${player.udp_dropped_datagrams})`;
+    entry.cells[5].textContent =
+      player.pending_reliable_bytes == null
+        ? "—"
+        : `${bytes(
+            (player.pending_reliable_bytes || 0) +
+              (player.pending_unreliable_bytes || 0),
+          )} / ${bytes(snapshot.effective_queue_limit_bytes)}`;
+    entry.cells[6].textContent = player.relay_pop || "—";
+    entry.cells[7].hidden = !host;
+    let button = entry.cells[7].querySelector("button");
+    if (host && !player.host && player.connection_state !== "kicked") {
+      if (!button) {
+        button = document.createElement("button");
+        button.className = "quiet kick-button";
+        button.dataset.kick = player.steam_id;
+        entry.cells[7].append(button);
+      }
+      button.textContent = t("kick");
+      button.setAttribute(
+        "aria-label",
+        `${t("kick")} ${player.nickname || player.steam_id}`,
+      );
+      button.disabled = snapshot.application.busy;
+    } else if (button) button.remove();
+  }
+  for (const [id, entry] of rows)
+    if (!visible.has(id)) {
+      entry.row.remove();
+      rows.delete(id);
     }
-    return row;
-};
+  $("empty-players").hidden = snapshot.players.length > 1;
+  $("player-count").textContent = String(snapshot.players.length);
+}
+function render(snapshot) {
+  data = snapshot;
+  if (snapshot.ui_url && new URL(snapshot.ui_url).origin !== location.origin) {
+    location.assign(snapshot.ui_url);
+    return;
+  }
+  const selected = names[snapshot.config.language]
+    ? snapshot.config.language
+    : detectLanguage();
+  if (selected !== language) {
+    language = selected;
+    localize();
+    return;
+  }
+  const phase = snapshot.application.phase;
+  if (phase !== lastPhase) {
+    if (phase === "lobby") setView("lobby");
+    else if (["creating", "joining", "stopping"].includes(phase))
+      setView("progress");
+    else if (["host", "client"].includes(phase)) setView(phase);
+    else if (
+      lastPhase &&
+      ["lobby", "creating", "joining", "stopping"].includes(lastPhase)
+    )
+      setView("choose");
+    lastPhase = phase;
+  }
+  $("progress-title").textContent = t(phase);
+  $("identity").textContent = snapshot.local_user.nickname || "";
+  $("runtime-error").hidden = !snapshot.application.error_code;
+  $("runtime-error-text").textContent = t(
+    snapshot.application.error_code || "operation_failed",
+  );
+  $("runtime-error-detail").textContent =
+    snapshot.application.error_detail || "";
+  $("retry-steam").hidden =
+    snapshot.application.error_code !== "steam_unavailable";
+  const host = snapshot.application.mode === "host";
+  $("lobby-id").textContent = snapshot.lobby.id;
+  $("endpoint-label").textContent = t(host ? "targetAddress" : "localAddress");
+  $("endpoint").textContent = host
+    ? `${snapshot.config.target_host}:${snapshot.config.target_port}`
+    : snapshot.application.local_port
+      ? `127.0.0.1:${snapshot.application.local_port}`
+      : t("waitingPort");
+  $("lobby-summary").textContent =
+    `${t(host ? "host" : "client")} · ${snapshot.application.tunnel_type.toUpperCase()} · ${t(snapshot.lobby.session_status)}`;
+  $("path-local").textContent = snapshot.local_user.nickname || t("you");
+  $("path-peer").textContent = host
+    ? t("players")
+    : snapshot.players.find((p) => p.host)?.nickname || t("peer");
+  $("connection-path").classList.toggle(
+    "connected",
+    snapshot.players.some(
+      (p) => !p.host && ["connected", "active"].includes(p.connection_state),
+    ),
+  );
+  $("invite-hint").hidden = !host;
+  document.querySelector(".steam-link").hidden = !host;
+  document.querySelector('[data-copy="endpoint"]').disabled =
+    !host && !snapshot.application.local_port;
+  renderPlayers(snapshot);
+  if ($("settings-dialog").open) {
+    updateRelays();
+    updateSettingsState();
+  }
+  const invite = snapshot.application.pending_lobby_id;
+  if (
+    invite &&
+    invite !== "0" &&
+    invite !== seenInvite &&
+    !snapshot.application.busy &&
+    !$("settings-dialog").open &&
+    !$("confirm-dialog").open
+  ) {
+    seenInvite = invite;
+    confirmAction(t("invitationTitle"), t("invitationMessage", { id: invite }))
+      .then((accepted) =>
+        command(
+          accepted ? "join" : "decline_invite",
+          accepted ? { lobby_id: invite, confirmed: true } : {},
+        ),
+      )
+      .catch(showError);
+  }
+}
 
-const render = (data) => {
-    setText(byId("mode"), data.application.mode);
-    setText(byId("tunnel"), data.application.tunnel_type.toUpperCase());
-    setText(byId("lobby"), data.lobby.id === "0" ? "—" : data.lobby.id);
-    setText(byId("session"), data.lobby.session_status);
-
-    const canManage = data.application.mode === "host";
-    byId("actions-header").hidden = !canManage;
-    const players = byId("players");
-    players.replaceChildren(...data.players.map((player) => renderPlayer(player, canManage)));
-    byId("empty").hidden = data.players.length !== 0;
-    setText(
-        byId("health"),
-        `Обновлено ${new Date(data.generated_at_unix_ms).toLocaleTimeString()}`,
+function populateSetup() {
+  if (!data) return;
+  $("host-port").value = data.config.target_port;
+  $("host-protocol").value = data.config.connection_type;
+  $("host-access").value = data.config.lobby_type;
+  $("client-port").value = data.config.client_port;
+}
+function validForm(form) {
+  let valid = true;
+  form.querySelectorAll("input,select").forEach((input) => {
+    const good = input.checkValidity();
+    input.setAttribute("aria-invalid", String(!good));
+    valid = valid && good;
+  });
+  if (!valid) notify(t("invalid_settings"));
+  return valid;
+}
+async function goHome() {
+  if (!data) {
+    setView("choose");
+    return;
+  }
+  if (
+    data.lobby.id !== "0" &&
+    !(await confirmAction(
+      t("leaveTitle"),
+      t(data.application.mode === "host" ? "hostLeaveMessage" : "leaveMessage"),
+    ))
+  )
+    return;
+  if (
+    data.lobby.id !== "0" ||
+    data.application.busy ||
+    data.application.mode === "client"
+  )
+    await command("leave");
+  setView("choose");
+}
+function updateRelays() {
+  if (!draft || !data) return;
+  const signature = JSON.stringify(data.relays) + draft.relay_pop + language;
+  if ($("relay-pop").dataset.signature !== signature) {
+    const options = data.relays.map(
+      (pop) => new Option(`${pop.code} · ${pop.ping_ms} ms`, pop.code),
     );
-    byId("health").className = "";
-    byId("dot").classList.remove("error");
+    if (!data.relays.some((pop) => pop.code === draft.relay_pop))
+      options.unshift(
+        new Option(
+          draft.relay_pop ? `${draft.relay_pop} · ${t("unavailable")}` : "—",
+          draft.relay_pop,
+        ),
+      );
+    $("relay-pop").replaceChildren(...options);
+    $("relay-pop").value = draft.relay_pop;
+    $("relay-pop").dataset.signature = signature;
+  }
+  $("relay-measurement").textContent = data.relay_measuring
+    ? t("measuring")
+    : data.relays.length
+      ? t("relayCount", { count: data.relays.length })
+      : t("noRelays");
+}
+function openSettings() {
+  if (!data) return;
+  baseline = clone(data.config);
+  draft = clone(baseline);
+  settingsRevision = data.config_revision;
+  document.querySelectorAll("[data-setting]").forEach((input) => {
+    if (input.type === "checkbox") input.checked = draft[input.dataset.setting];
+    else input.value = draft[input.dataset.setting];
+    input.removeAttribute("aria-invalid");
+  });
+  $("queue-unit").value = "1048576";
+  $("queue-limit").value = draft.send_queue_limit_bytes / 1048576;
+  $("settings-conflict").hidden = true;
+  $("settings-error").hidden = true;
+  updateRelays();
+  updateSettingsState();
+  if (!$("settings-dialog").open) $("settings-dialog").showModal();
+}
+function updateSettingsState() {
+  if (!draft || !data) return;
+  let valid = true,
+    error = "";
+  document.querySelectorAll("[data-setting]").forEach((input) => {
+    input.disabled = applying;
+    if (input.dataset.setting === "relay_pop")
+      input.disabled = applying || draft.relay_mode !== "manual";
+    if (!input.disabled && !input.checkValidity()) {
+      valid = false;
+      input.setAttribute("aria-invalid", "true");
+    } else input.removeAttribute("aria-invalid");
+  });
+  $("queue-limit").disabled = applying || draft.send_queue_mode !== "manual";
+  $("queue-unit").disabled = $("queue-limit").disabled;
+  if (draft.idle_timeout_seconds < draft.handshake_timeout_seconds) {
+    valid = false;
+    error = t("validationTimeout");
+  }
+  if (
+    !Number.isInteger(draft.send_queue_limit_bytes) ||
+    draft.send_queue_limit_bytes < 32768 ||
+    draft.send_queue_limit_bytes > 67108864
+  ) {
+    valid = false;
+    error = t("validationQueue");
+  }
+  if (draft.relay_mode === "manual" && !draft.relay_pop) {
+    valid = false;
+    error = t("relay_unavailable");
+  }
+  const host = draft.target_host.trim();
+  if (
+    !host ||
+    /[\s\u0000-\u001f\u007f]/.test(draft.target_host) ||
+    ["0.0.0.0", "255.255.255.255", "::"].includes(host)
+  ) {
+    valid = false;
+  }
+  const conflict = data.config_revision !== settingsRevision && !applying;
+  $("settings-conflict").hidden = !conflict;
+  const dirty = !same(draft, baseline);
+  $("apply-settings").disabled =
+    !dirty ||
+    !valid ||
+    applying ||
+    conflict ||
+    data.application.busy ||
+    !connectedUI;
+  $("settings-status").textContent = t(
+    applying ? "applying" : dirty ? "unsaved" : "noChanges",
+  );
+  $("settings-error").hidden = valid;
+  $("settings-error").textContent = error || t("invalid_settings");
+}
+async function closeSettings() {
+  if (
+    !applying &&
+    draft &&
+    !same(draft, baseline) &&
+    !(await confirmAction(t("discardTitle"), t("discardMessage")))
+  )
+    return;
+  $("settings-dialog").close();
+}
+function interrupts(next) {
+  if (!data || data.lobby.id === "0") return false;
+  const before = data.config,
+    host = data.application.mode === "host";
+  const common = [
+    "relay_mode",
+    "relay_pop",
+    "handshake_timeout_seconds",
+    "idle_timeout_seconds",
+  ];
+  const role = host
+    ? [
+        "target_host",
+        "target_port",
+        "connection_type",
+        "lobby_type",
+        "max_clients",
+        "steam_virtual_port",
+      ]
+    : ["client_port", "pop_fallback_attempts"];
+  const limit = (c) =>
+    c.send_queue_mode === "auto" ? 4194304 : c.send_queue_limit_bytes;
+  return (
+    [...common, ...role].some((key) => before[key] !== next[key]) ||
+    limit(before) !== limit(next)
+  );
+}
+
+$("choose-host").onclick = () => {
+  populateSetup();
+  setView("host");
 };
-
-const kickPlayer = async (player, button) => {
-    const label = player.nickname || player.steam_id;
-    if (!window.confirm(`Исключить ${label} из Lobby и закрыть его туннель?`)) {
-        return;
+$("choose-client").onclick = async () => {
+  populateSetup();
+  setView("client");
+  try {
+    await command("client");
+  } catch (error) {
+    showError(error);
+  }
+};
+$("home-link").onclick = (event) => {
+  event.preventDefault();
+  goHome().catch(showError);
+};
+document.querySelectorAll("[data-back]").forEach((button) => {
+  button.onclick = () => goHome().catch(showError);
+});
+$("host-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!data || !validForm(event.target)) return;
+  const config = {
+    ...data.config,
+    target_port: Number($("host-port").value),
+    connection_type: $("host-protocol").value,
+    lobby_type: $("host-access").value,
+  };
+  try {
+    await command("host", { config, revision: data.config_revision });
+  } catch (error) {
+    showError(error);
+  }
+};
+$("client-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!data || !validForm(event.target)) return;
+  const id = $("lobby-input").value.trim();
+  if (!/^[1-9][0-9]{0,19}$/.test(id) || BigInt(id) > 18446744073709551615n) {
+    notify(t("validationId"));
+    return;
+  }
+  try {
+    await command("join", {
+      lobby_id: id,
+      config: { ...data.config, client_port: Number($("client-port").value) },
+      revision: data.config_revision,
+    });
+  } catch (error) {
+    showError(error);
+  }
+};
+$("cancel-operation").onclick = () => command("cancel").catch(showError);
+$("leave-lobby").onclick = () => goHome().catch(showError);
+$("quit").onclick = async () => {
+  if (await confirmAction(t("quitTitle"), t("quitMessage"))) {
+    try {
+      await command("shutdown");
+    } catch (error) {
+      if (connectedUI) showError(error);
     }
-
-    pendingKicks.add(player.steam_id);
+  }
+};
+$("retry-steam").onclick = () => command("retry_steam").catch(showError);
+$("refresh-relays").onclick = () => command("relays").catch(showError);
+$("open-settings").onclick = openSettings;
+$("close-settings").onclick = () => closeSettings().catch(showError);
+$("settings-dialog").oncancel = (event) => {
+  event.preventDefault();
+  closeSettings().catch(showError);
+};
+$("reload-settings").onclick = async () => {
+  if (await confirmAction(t("discardTitle"), t("discardMessage")))
+    openSettings();
+};
+function updateDraft(event) {
+  const input = event.target,
+    key = input.dataset.setting;
+  if (key)
+    draft[key] =
+      input.type === "checkbox"
+        ? input.checked
+        : input.type === "number"
+          ? input.valueAsNumber
+          : input.value;
+  if (input.id === "queue-limit")
+    draft.send_queue_limit_bytes = Math.round(
+      Number(input.value) * Number($("queue-unit").value),
+    );
+  if (
+    key === "send_queue_mode" &&
+    input.value === "auto" &&
+    (!Number.isInteger(draft.send_queue_limit_bytes) ||
+      draft.send_queue_limit_bytes < 32768 ||
+      draft.send_queue_limit_bytes > 67108864)
+  ) {
+    draft.send_queue_limit_bytes = baseline.send_queue_limit_bytes;
+    $("queue-limit").value =
+      draft.send_queue_limit_bytes / Number($("queue-unit").value);
+  }
+  updateSettingsState();
+}
+$("settings-form").addEventListener("input", updateDraft);
+$("settings-form").addEventListener("change", updateDraft);
+$("queue-unit").onchange = () => {
+  $("queue-limit").value =
+    draft.send_queue_limit_bytes / Number($("queue-unit").value);
+  updateSettingsState();
+};
+$("settings-form").onsubmit = async (event) => {
+  event.preventDefault();
+  updateSettingsState();
+  if ($("apply-settings").disabled) return;
+  const next = clone(draft),
+    confirmed = interrupts(next);
+  if (
+    confirmed &&
+    !(await confirmAction(
+      t("reconnectTitle"),
+      t(data.application.mode === "host" ? "hostReconnect" : "clientReconnect"),
+    ))
+  )
+    return;
+  applying = true;
+  updateSettingsState();
+  try {
+    await command("apply", {
+      config: next,
+      revision: settingsRevision,
+      confirmed,
+    });
+    $("settings-dialog").close();
+    notify(t("saved"));
+  } catch (error) {
+    showError(error);
+  } finally {
+    applying = false;
+    if ($("settings-dialog").open) updateSettingsState();
+  }
+};
+document.querySelectorAll("[data-tab]").forEach((button) => {
+  button.onclick = () => {
+    document.querySelectorAll("[data-tab]").forEach((tab) => {
+      const active = tab === button;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      $("settings-" + tab.dataset.tab).hidden = !active;
+    });
+  };
+  button.onkeydown = (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const tabs = [...document.querySelectorAll("[data-tab]")],
+      index = tabs.indexOf(button);
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? tabs.length - 1
+          : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) %
+            tabs.length;
+    tabs[next].click();
+    tabs[next].focus();
+  };
+});
+$("language-button").onclick = () => {
+  const open = $("language-menu").hidden;
+  $("language-menu").hidden = !open;
+  $("language-button").setAttribute("aria-expanded", String(open));
+  if (open) $("language-menu").querySelector("button").focus();
+};
+document.querySelectorAll("[data-language]").forEach((button) => {
+  button.onclick = async () => {
+    $("language-menu").hidden = true;
+    $("language-button").setAttribute("aria-expanded", "false");
+    $("language-button").focus();
+    if (!data) return;
+    try {
+      await command("apply", {
+        config: { ...data.config, language: button.dataset.language },
+        revision: data.config_revision,
+      });
+    } catch (error) {
+      showError(error);
+    }
+  };
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".language-picker")) {
+    $("language-menu").hidden = true;
+    $("language-button").setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("language-menu").hidden) {
+    $("language-menu").hidden = true;
+    $("language-button").setAttribute("aria-expanded", "false");
+    $("language-button").focus();
+  }
+});
+document.querySelectorAll("[data-copy]").forEach((button) => {
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        button.dataset.copy === "lobby"
+          ? data.lobby.id
+          : $("endpoint").textContent,
+      );
+      notify(t("copied"));
+    } catch (_) {
+      notify(t("copyFailed"));
+    }
+  };
+});
+$("players").onclick = async (event) => {
+  const button = event.target.closest("[data-kick]");
+  if (!button) return;
+  if (await confirmAction(t("kickTitle"), t("kickMessage"))) {
     button.disabled = true;
-    setText(button, "Исключение…");
     try {
-        const response = await fetch(`/api/players/${player.steam_id}/kick`, {
-            method: "POST",
-            headers: {"X-Steam-Tunnel-Control": "kick"},
-        });
-        if (!response.ok) {
-            const details = await response.json().catch(() => ({}));
-            throw new Error(details.error || `HTTP ${response.status}`);
-        }
-        setText(byId("health"), `Команда кика для ${label} принята`);
-        await refresh();
+      await command("kick", { lobby_id: button.dataset.kick });
     } catch (error) {
-        pendingKicks.delete(player.steam_id);
-        button.disabled = false;
-        setText(button, "Кикнуть");
-        window.alert(`Не удалось исключить игрока: ${error.message}`);
+      showError(error);
+    } finally {
+      button.disabled = false;
     }
+  }
 };
 
-const refresh = async () => {
-    try {
-        const response = await fetch("/api/status", {cache: "no-store"});
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-        render(await response.json());
-    } catch (error) {
-        setText(byId("health"), "Нет данных");
-        byId("health").className = "error-text";
-        byId("dot").classList.add("error");
-    }
-};
-
-refresh();
-setInterval(refresh, 1000);
+localize();
+(async () => {
+  try {
+    const boot = await fetchJSON("/api/bootstrap");
+    token = boot.control_token;
+    connectedUI = true;
+    render(boot);
+    populateSetup();
+  } catch (error) {
+    showError(error);
+  }
+  poll();
+})();

@@ -1,63 +1,668 @@
 <!doctype html>
-<html lang="ru">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Steam P2P Tunnel — статус</title>
-    <link rel="stylesheet" href="/styles.css">
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Steam P2P Tunnel</title>
+    <link rel="stylesheet" href="/styles.css" />
     <script src="/app.js" defer></script>
-</head>
-<body>
-    <main>
-        <header>
-            <div>
-                <h1>Steam P2P Tunnel</h1>
-                <div class="muted">Локальная диагностика соединений</div>
-            </div>
-            <div class="live">
-                <span id="dot" class="dot"></span>
-                <span id="health">Обновление…</span>
-            </div>
-        </header>
+  </head>
+  <body>
+    <header class="app-header">
+      <a class="brand" href="#" id="home-link" aria-label="Steam P2P Tunnel">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M8 8h16v16H8zM8 16h16M16 8v16" />
+          <circle cx="8" cy="8" r="3" />
+          <circle cx="24" cy="24" r="3" />
+        </svg>
+        <span>Steam P2P <strong>Tunnel</strong></span>
+      </a>
+      <div class="header-actions">
+        <span class="identity" id="identity"></span>
+        <div class="language-picker">
+          <button
+            id="language-button"
+            class="quiet language-button"
+            aria-expanded="false"
+            aria-controls="language-menu"
+          >
+            <img
+              id="language-flag"
+              src="/flags/en.svg"
+              alt=""
+              width="22"
+              height="16"
+            /><span id="language-label">English</span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 10 5 5 5-5" />
+            </svg>
+          </button>
+          <div id="language-menu" class="language-menu" hidden>
+            <button data-language="en">
+              <img src="/flags/en.svg" alt="" width="22" height="16" />English
+            </button>
+            <button data-language="ru">
+              <img src="/flags/ru.svg" alt="" width="22" height="16" />Русский
+            </button>
+            <button data-language="uk">
+              <img
+                src="/flags/uk.svg"
+                alt=""
+                width="22"
+                height="16"
+              />Українська
+            </button>
+          </div>
+        </div>
+        <button id="open-settings" class="quiet settings-trigger">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16M4 17h16M8 4v6M16 14v6" /></svg
+          ><span data-i18n="settings">Settings</span>
+        </button>
+      </div>
+    </header>
 
-        <section class="summary">
-            <div class="card">
-                <div class="label">Режим</div>
-                <div id="mode" class="value">—</div>
-            </div>
-            <div class="card">
-                <div class="label">Тип туннеля</div>
-                <div id="tunnel" class="value">—</div>
-            </div>
-            <div class="card">
-                <div class="label">Lobby ID</div>
-                <div id="lobby" class="value">—</div>
-            </div>
-            <div class="card">
-                <div class="label">Состояние</div>
-                <div id="session" class="value">—</div>
-            </div>
-        </section>
+    <main id="main">
+      <div
+        id="connection-lost"
+        class="notice danger"
+        role="status"
+        hidden
+        data-i18n="offline"
+      >
+        The application is unavailable. Reopen it from the tray.
+      </div>
+      <div id="runtime-error" class="notice danger" role="status" hidden>
+        <div>
+          <strong id="runtime-error-text"></strong>
+          <details>
+            <summary data-i18n="technicalDetails">Technical details</summary>
+            <pre id="runtime-error-detail"></pre>
+          </details>
+        </div>
+        <button
+          id="retry-steam"
+          class="secondary"
+          hidden
+          data-i18n="retrySteam"
+        >
+          Retry Steam
+        </button>
+      </div>
 
-        <section class="panel">
-            <div class="panel-title">Игроки</div>
-            <table>
-                <thead>
-                    <tr>
-                        <th>Игрок</th>
-                        <th>Роль</th>
-                        <th>Соединение</th>
-                        <th>Ping</th>
-                        <th>Качество</th>
-                        <th>Трафик</th>
-                        <th>Очередь</th>
-                        <th id="actions-header" hidden>Действия</th>
-                    </tr>
-                </thead>
-                <tbody id="players"></tbody>
-            </table>
-            <div id="empty" class="empty" hidden>Участники ещё не подключились</div>
-        </section>
+      <section data-view="choose" class="welcome narrow">
+        <div class="page-heading">
+          <h1 data-i18n="chooseTitle">Choose your role</h1>
+          <p data-i18n="chooseHint">
+            Share your local server or connect to a friend's lobby.
+          </p>
+        </div>
+        <div class="role-options">
+          <button class="role-option" id="choose-host">
+            <svg class="role-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <rect x="8" y="9" width="32" height="12" rx="2" />
+              <rect x="8" y="27" width="32" height="12" rx="2" />
+              <path d="M14 15h1m-1 18h1m8-18h11m-11 18h11" />
+            </svg>
+            <span class="role-name" data-i18n="host">Host</span
+            ><span class="role-description" data-i18n="hostHint"
+              >Share the server running on your computer.</span
+            ><span class="role-action" data-i18n="hostAction"
+              >Set up a lobby</span
+            >
+          </button>
+          <button class="role-option" id="choose-client">
+            <svg class="role-icon" viewBox="0 0 48 48" aria-hidden="true">
+              <rect x="6" y="9" width="36" height="25" rx="2" />
+              <path d="M17 41h14m-7-7v7m-8-19h16m-6-6 6 6-6 6" />
+            </svg>
+            <span class="role-name" data-i18n="client">Client</span
+            ><span class="role-description" data-i18n="clientHint"
+              >Join a friend using a Lobby ID or Steam invitation.</span
+            ><span class="role-action" data-i18n="clientAction"
+              >Connect to a lobby</span
+            >
+          </button>
+        </div>
+        <p class="privacy-note" data-i18n="localHint">
+          The interface runs locally on your computer. Keep the application
+          running while you play.
+        </p>
+      </section>
+
+      <section data-view="host" class="narrow" hidden>
+        <button class="back quiet" data-back data-i18n="back">Back</button>
+        <div class="page-heading">
+          <h1 data-i18n="hostTitle">Create a lobby</h1>
+          <p data-i18n="hostSetupHint">
+            Start your game server first, then enter its port.
+          </p>
+        </div>
+        <form id="host-form" class="setup-form" novalidate>
+          <label
+            ><span data-i18n="target_port">Server port</span
+            ><input
+              id="host-port"
+              type="number"
+              min="1"
+              max="65535"
+              step="1"
+              required
+              inputmode="numeric"
+              class="port-input"
+          /></label>
+          <label
+            ><span data-i18n="connection_type">Protocol</span
+            ><select id="host-protocol">
+              <option>TCP</option>
+              <option>UDP</option>
+              <option>BOTH</option>
+            </select></label
+          >
+          <label
+            ><span data-i18n="lobby_type">Lobby access</span
+            ><select id="host-access">
+              <option value="friends_only" data-i18n="friendsOnly">
+                Friends only
+              </option>
+              <option value="private" data-i18n="inviteOnly">
+                By invitation
+              </option>
+            </select></label
+          >
+          <p class="field-hint" data-i18n="targetHint">
+            The target address can be changed in Advanced settings.
+          </p>
+          <button class="primary full" type="submit" data-i18n="createLobby">
+            Create lobby
+          </button>
+        </form>
+      </section>
+
+      <section data-view="client" class="narrow" hidden>
+        <button class="back quiet" data-back data-i18n="back">Back</button>
+        <div class="page-heading">
+          <h1 data-i18n="clientTitle">Connect to a lobby</h1>
+          <p data-i18n="clientSetupHint">
+            Ask the host for the Lobby ID or accept their invitation in Steam.
+          </p>
+        </div>
+        <form id="client-form" class="setup-form" novalidate>
+          <label
+            ><span>Lobby ID</span
+            ><input
+              id="lobby-input"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="20"
+              placeholder="109775241234567890"
+              required
+          /></label>
+          <label
+            ><span data-i18n="client_port">Preferred local port</span
+            ><input
+              id="client-port"
+              type="number"
+              min="1"
+              max="65535"
+              step="1"
+              required
+              inputmode="numeric"
+          /></label>
+          <p class="field-hint" data-i18n="portHint">
+            If occupied, we try the next 100 ports. The actual address appears
+            after connecting.
+          </p>
+          <button class="primary full" type="submit" data-i18n="joinLobby">
+            Join lobby
+          </button>
+        </form>
+        <div class="invitation-note">
+          <span class="status-dot"></span>
+          <div>
+            <strong data-i18n="waitingInvite"
+              >Waiting for a Steam invitation</strong
+            >
+            <p data-i18n="privateHint">
+              A private lobby requires a Steam invitation, even if you know its
+              ID.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section data-view="progress" class="narrow progress-view" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <h1 id="progress-title"></h1>
+        <p data-i18n="progressHint">
+          Steam is establishing the session. You can cancel this operation.
+        </p>
+        <button id="cancel-operation" class="secondary" data-i18n="cancel">
+          Cancel
+        </button>
+      </section>
+
+      <section data-view="lobby" class="lobby" hidden>
+        <div class="lobby-heading">
+          <div>
+            <h1 data-i18n="lobbyTitle">Your lobby</h1>
+            <p id="lobby-summary"></p>
+          </div>
+          <button id="leave-lobby" class="secondary" data-i18n="leaveLobby">
+            Leave lobby
+          </button>
+        </div>
+        <div class="endpoint-strip">
+          <div>
+            <span class="field-label">Lobby ID</span>
+            <div class="copy-value">
+              <span id="lobby-id" class="numeric"></span
+              ><button
+                class="quiet copy-button"
+                data-copy="lobby"
+                data-i18n="copy"
+              >
+                Copy
+              </button>
+            </div>
+          </div>
+          <div>
+            <span class="field-label" id="endpoint-label"></span>
+            <div class="copy-value">
+              <span id="endpoint" class="numeric"></span
+              ><button
+                class="quiet copy-button"
+                data-copy="endpoint"
+                data-i18n="copy"
+              >
+                Copy
+              </button>
+            </div>
+          </div>
+        </div>
+        <div id="connection-path" class="connection-path">
+          <span id="path-local"></span><span class="path-line"></span
+          ><span class="path-steam">Steam</span><span class="path-line"></span
+          ><span id="path-peer"></span>
+        </div>
+        <div class="players-heading">
+          <h2 id="players-heading" data-i18n="players">Players</h2>
+          <span id="player-count" class="muted"></span
+          ><a class="steam-link" href="steam://friends" data-i18n="openSteam"
+            >Open Steam friends</a
+          >
+        </div>
+        <p id="invite-hint" class="field-hint" data-i18n="inviteHint">
+          Send invitations from the Steam friends list. The client application
+          must already be running.
+        </p>
+        <div
+          class="table-scroll"
+          tabindex="0"
+          role="region"
+          aria-labelledby="players-heading"
+        >
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="player">Player</th>
+                <th data-i18n="connection">Connection</th>
+                <th data-i18n="ping">Ping</th>
+                <th data-i18n="quality">Quality</th>
+                <th data-i18n="traffic">Traffic</th>
+                <th data-i18n="queue">Queue</th>
+                <th data-i18n="relay">Relay</th>
+                <th id="actions-header" data-i18n="actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="players"></tbody>
+          </table>
+        </div>
+        <p id="empty-players" class="empty" data-i18n="emptyPlayers" hidden>
+          No other players have joined yet.
+        </p>
+      </section>
     </main>
-</body>
+    <footer class="app-footer">
+      <span class="health"
+        ><span id="health-dot" class="status-dot"></span
+        ><span id="health-text" data-i18n="connectingUI"
+          >Connecting to the application…</span
+        ></span
+      ><button id="quit" class="quiet" data-i18n="quit">
+        Quit application
+      </button>
+    </footer>
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <form id="settings-form" novalidate>
+        <div class="dialog-heading">
+          <div>
+            <h2 id="settings-title" data-i18n="settings">Settings</h2>
+            <p data-i18n="settingsHint">Changes are saved on this computer.</p>
+          </div>
+          <button
+            type="button"
+            class="quiet close-button"
+            id="close-settings"
+            data-i18n="close"
+          >
+            Close
+          </button>
+        </div>
+        <div class="settings-tabs" role="tablist" aria-label="Settings">
+          <button
+            type="button"
+            role="tab"
+            id="tab-basic"
+            aria-controls="settings-basic"
+            aria-selected="true"
+            data-tab="basic"
+            data-i18n="basic"
+          >
+            Basic</button
+          ><button
+            type="button"
+            role="tab"
+            id="tab-network"
+            aria-controls="settings-network"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="network"
+            data-i18n="network"
+          >
+            Network</button
+          ><button
+            type="button"
+            role="tab"
+            id="tab-advanced"
+            aria-controls="settings-advanced"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="advanced"
+            data-i18n="advanced"
+          >
+            Advanced
+          </button>
+        </div>
+        <div class="settings-content">
+          <div id="settings-conflict" class="notice" hidden>
+            <span data-i18n="settingsConflict"
+              >Settings changed in another tab.</span
+            ><button
+              type="button"
+              id="reload-settings"
+              class="quiet"
+              data-i18n="reloadSettings"
+            >
+              Reload settings
+            </button>
+          </div>
+          <section
+            id="settings-basic"
+            role="tabpanel"
+            aria-labelledby="tab-basic"
+            class="settings-grid"
+          >
+            <label
+              ><span data-i18n="language">Language</span
+              ><select data-setting="language">
+                <option value="auto" data-i18n="browserLanguage">
+                  Browser language
+                </option>
+                <option value="en">English</option>
+                <option value="ru">Русский</option>
+                <option value="uk">Українська</option>
+              </select></label
+            >
+            <label
+              ><span data-i18n="lobby_type">Lobby access</span
+              ><select data-setting="lobby_type">
+                <option value="friends_only" data-i18n="friendsOnly">
+                  Friends only
+                </option>
+                <option value="private" data-i18n="inviteOnly">
+                  By invitation
+                </option>
+              </select></label
+            >
+            <label
+              ><span data-i18n="target_port">Server port</span
+              ><input
+                data-setting="target_port"
+                type="number"
+                min="1"
+                max="65535"
+                step="1"
+                required
+            /></label>
+            <label
+              ><span data-i18n="connection_type">Host protocol</span
+              ><select data-setting="connection_type">
+                <option>TCP</option>
+                <option>UDP</option>
+                <option>BOTH</option>
+              </select></label
+            >
+            <label
+              ><span data-i18n="client_port">Preferred local port</span
+              ><input
+                data-setting="client_port"
+                type="number"
+                min="1"
+                max="65535"
+                step="1"
+                required
+            /></label>
+            <label
+              ><span data-i18n="max_clients">Maximum clients</span
+              ><input
+                data-setting="max_clients"
+                type="number"
+                min="1"
+                max="8"
+                step="1"
+                required
+            /></label>
+            <label class="check-label wide"
+              ><input
+                data-setting="auto_open_status_page"
+                type="checkbox"
+              /><span data-i18n="auto_open_status_page"
+                >Open browser at startup</span
+              ></label
+            >
+            <p class="field-hint wide" data-i18n="hostPreferences">
+              Host settings are used when you host. When joining, the protocol
+              is taken from the lobby.
+            </p>
+          </section>
+          <section
+            id="settings-network"
+            role="tabpanel"
+            aria-labelledby="tab-network"
+            class="settings-grid"
+            hidden
+          >
+            <label
+              ><span data-i18n="relay_mode">Routing</span
+              ><select data-setting="relay_mode">
+                <option value="auto" data-i18n="steamAuto">
+                  Auto — Steam routing
+                </option>
+                <option value="manual" data-i18n="manual">Manual</option>
+              </select></label
+            >
+            <label
+              ><span data-i18n="relay_pop">Local relay POP</span
+              ><select data-setting="relay_pop" id="relay-pop"></select
+            ></label>
+            <p class="field-hint wide" id="relay-measurement"></p>
+            <button
+              type="button"
+              class="secondary wide"
+              id="refresh-relays"
+              data-i18n="refreshRelays"
+            >
+              Refresh relay measurements
+            </button>
+            <p class="field-hint wide" data-i18n="relayHint">
+              Ping is measured to the relay, not to the host. Manual routing
+              does not silently switch to Auto.
+            </p>
+            <label
+              ><span data-i18n="send_queue_mode"
+                >Queue limit per connection</span
+              ><select data-setting="send_queue_mode">
+                <option value="auto" data-i18n="queueAuto">
+                  Auto — recommended 4 MiB
+                </option>
+                <option value="manual" data-i18n="manual">Manual</option>
+              </select></label
+            >
+            <label
+              ><span data-i18n="queueSize">Manual limit</span
+              ><span class="unit-input"
+                ><input
+                  id="queue-limit"
+                  type="number"
+                  step="any"
+                  required
+                /><select id="queue-unit" aria-label="Queue unit">
+                  <option value="1048576">MiB</option>
+                  <option value="1024">KiB</option>
+                </select></span
+              ></label
+            >
+            <p class="field-hint wide" data-i18n="queueHint">
+              Limits buffered data, not bandwidth. Range: 32 KiB–64 MiB per
+              connection; Steam reserves an additional 64 KiB for control
+              messages.
+            </p>
+          </section>
+          <section
+            id="settings-advanced"
+            role="tabpanel"
+            aria-labelledby="tab-advanced"
+            class="settings-grid"
+            hidden
+          >
+            <label class="wide"
+              ><span data-i18n="target_host">Target server address</span
+              ><input
+                data-setting="target_host"
+                type="text"
+                required
+                maxlength="253"
+                autocomplete="off"
+                spellcheck="false"
+            /></label>
+            <label
+              ><span data-i18n="steam_virtual_port"
+                >Host virtual Steam port</span
+              ><input
+                data-setting="steam_virtual_port"
+                type="number"
+                min="0"
+                max="65535"
+                step="1"
+                required
+            /></label>
+            <label
+              ><span data-i18n="pop_fallback_attempts"
+                >Auto relay fallback attempts</span
+              ><input
+                data-setting="pop_fallback_attempts"
+                type="number"
+                min="1"
+                max="10"
+                step="1"
+                required
+            /></label>
+            <label
+              ><span data-i18n="handshake_timeout_seconds"
+                >Handshake timeout, seconds</span
+              ><input
+                data-setting="handshake_timeout_seconds"
+                type="number"
+                min="1"
+                max="4294967295"
+                step="1"
+                required
+            /></label>
+            <label
+              ><span data-i18n="idle_timeout_seconds"
+                >Idle timeout, seconds</span
+              ><input
+                data-setting="idle_timeout_seconds"
+                type="number"
+                min="1"
+                max="4294967295"
+                step="1"
+                required
+            /></label>
+            <label
+              ><span data-i18n="status_page_port">Browser interface port</span
+              ><input
+                data-setting="status_page_port"
+                type="number"
+                min="1"
+                max="65535"
+                step="1"
+                required
+            /></label>
+            <label
+              ><span data-i18n="log_level">Log level</span
+              ><select data-setting="log_level">
+                <option value="trace">Trace</option>
+                <option value="debug">Debug</option>
+                <option value="info">Info</option>
+                <option value="warning">Warning</option>
+                <option value="error">Error</option>
+                <option value="critical">Critical</option>
+              </select></label
+            >
+            <label class="check-label wide"
+              ><input data-setting="status_page_enabled" type="checkbox" /><span
+                data-i18n="status_page_enabled"
+                >Enable status page in CLI mode</span
+              ></label
+            >
+            <p class="field-hint wide" data-i18n="advancedHint">
+              The browser interface always runs in GUI mode. AppID 480 and the
+              local bind address are fixed.
+            </p>
+          </section>
+          <p class="form-error" id="settings-error" role="status" hidden></p>
+        </div>
+        <div class="dialog-footer">
+          <span id="settings-status" class="muted"></span
+          ><button
+            type="submit"
+            id="apply-settings"
+            class="primary"
+            disabled
+            data-i18n="apply"
+          >
+            Apply
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-message"></p>
+      <div class="confirm-actions">
+        <button id="confirm-no" class="secondary" data-i18n="cancel">
+          Cancel</button
+        ><button id="confirm-yes" class="primary" data-i18n="confirm">
+          Confirm
+        </button>
+      </div>
+    </dialog>
+  </body>
 </html>

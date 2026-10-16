@@ -25,3 +25,11 @@
 # Operating system metadata
 Thumbs.db
 Desktop.ini
+
+# Local design tooling and review evidence
+/.impeccable/review/
+/.impeccable/mocks/
+/.impeccable/build/
+/.impeccable/live/
+/.impeccable/cache/
+/.impeccable/seed*
