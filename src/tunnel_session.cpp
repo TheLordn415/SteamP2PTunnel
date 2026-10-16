@@ -24,8 +24,8 @@ constexpr std::uint16_t close_io_error = 1;
 constexpr std::uint16_t close_queue_overflow = 2;
 constexpr std::uint16_t protocol_error = 1;
 constexpr int transport_close_reason = 1000;
-constexpr auto heartbeat_interval = std::chrono::seconds{15};
-constexpr auto health_check_interval = std::chrono::seconds{1};
+constexpr auto heartbeat_interval = std::chrono::milliseconds{15000};
+constexpr auto health_check_interval = std::chrono::milliseconds{1000};
 constexpr auto aggregation_delay = std::chrono::milliseconds{2};
 constexpr auto backpressure_poll_interval = std::chrono::milliseconds{10};
 
@@ -689,7 +689,8 @@ void TunnelSession::schedule_health_check() {
     if (state_ == SessionState::stopped) {
         return;
     }
-    health_timer_.expires_after(health_check_interval);
+    const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(options_.idle_timeout);
+    health_timer_.expires_after(std::min(health_check_interval, idle / 6));
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     health_timer_.async_wait(asio::bind_executor(strand_, [self](const std::error_code& error) {
         if (error || self->state_ == SessionState::stopped) {
@@ -700,8 +701,12 @@ void TunnelSession::schedule_health_check() {
             self->terminate("Steam peer idle timeout", true);
             return;
         }
-        if (now - self->last_incoming_activity_ >= heartbeat_interval &&
-            now - self->last_ping_sent_ >= heartbeat_interval) {
+        // A valid short idle timeout still needs multiple opportunities to receive a pong.
+        const auto heartbeat = std::min(
+            heartbeat_interval,
+            std::chrono::duration_cast<std::chrono::milliseconds>(self->options_.idle_timeout) / 3);
+        if (now - self->last_incoming_activity_ >= heartbeat &&
+            now - self->last_ping_sent_ >= heartbeat) {
             self->last_ping_sent_ = now;
             if (!self->send_frame(
                     TunnelProtocol::make_heartbeat(FrameType::ping, self->next_ping_token_++))) {

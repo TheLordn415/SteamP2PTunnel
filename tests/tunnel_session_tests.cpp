@@ -86,6 +86,47 @@ TEST_CASE("Client session emits a validated peer handshake before local TCP conn
     io_context.run_for(std::chrono::milliseconds{20});
 }
 
+TEST_CASE("Short idle timeouts keep responsive peers alive and still close silent peers") {
+    asio::io_context io;
+    auto options = client_options();
+    options.handshake_timeout = std::chrono::seconds{1};
+    options.idle_timeout = std::chrono::seconds{1};
+    std::weak_ptr<steam_tunnel::TunnelSession> peer;
+    bool respond = true;
+    bool closed{};
+    std::size_t pings{};
+    const auto session = std::make_shared<steam_tunnel::TunnelSession>(
+        io, options,
+        [&](const std::span<const std::byte> wire, steam_tunnel::DeliveryMode) {
+            const auto frame = steam_tunnel::TunnelProtocol::deserialize(wire);
+            if (frame.type == steam_tunnel::FrameType::ping) {
+                ++pings;
+                if (respond) {
+                    if (const auto current = peer.lock())
+                        current->receive_wire_message(steam_tunnel::TunnelProtocol::serialize(
+                            steam_tunnel::TunnelProtocol::make_heartbeat(
+                                steam_tunnel::FrameType::pong,
+                                steam_tunnel::TunnelProtocol::parse_heartbeat(frame))));
+                }
+            }
+            return steam_tunnel::SendOutcome::queued;
+        },
+        [] { return 0U; }, [&](int, std::string) { closed = true; });
+    peer = session;
+    session->start();
+    accept_client_peer(session, io);
+    io.restart();
+    io.run_for(std::chrono::milliseconds{2300});
+    REQUIRE(pings >= 2);
+    REQUIRE_FALSE(closed);
+    REQUIRE(session->state() != steam_tunnel::SessionState::stopped);
+    respond = false;
+    io.restart();
+    io.run_for(std::chrono::milliseconds{1300});
+    REQUIRE(closed);
+    REQUIRE(session->state() == steam_tunnel::SessionState::stopped);
+}
+
 TEST_CASE("Client UDP datagrams use unreliable no-delay delivery and preserve drops") {
     asio::io_context io_context;
     steam_tunnel::TunnelSessionOptions options = client_options();
