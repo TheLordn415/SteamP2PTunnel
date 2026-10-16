@@ -132,6 +132,13 @@ class DesktopShell::Impl final {
     }
 
     void show_menu() {
+        GUITHREADINFO state{};
+        state.cbSize = sizeof(state);
+        if (!GetGUIThreadInfo(GetCurrentThreadId(), &state))
+            throw std::runtime_error("Cannot query the active tray menu");
+        // Repeated tray notifications must not replace a menu that Windows is still tracking.
+        if (state.hwndMenuOwner == window_ && (state.flags & GUI_POPUPMENUMODE) != 0)
+            return;
         if (menu_) {
             DestroyMenu(menu_);
             menu_ = nullptr;
@@ -165,8 +172,12 @@ class DesktopShell::Impl final {
         POINT cursor{};
         GetCursorPos(&cursor);
         SetForegroundWindow(window_);
-        if (!TrackPopupMenu(menu, TPM_RIGHTBUTTON, cursor.x, cursor.y, 0, window_, nullptr))
-            throw std::runtime_error("Cannot show the tray menu");
+        SetLastError(ERROR_SUCCESS);
+        if (!TrackPopupMenuEx(menu, TPM_RIGHTBUTTON, cursor.x, cursor.y, window_, nullptr)) {
+            const DWORD error = GetLastError();
+            throw std::runtime_error("Cannot show the tray menu (Windows error " +
+                                     std::to_string(error) + ')');
+        }
         PostMessageW(window_, WM_NULL, 0, 0);
     }
 

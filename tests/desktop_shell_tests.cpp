@@ -3,12 +3,86 @@
 #include <Windows.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
+
+namespace {
+
+struct MenuProbe {
+    std::atomic_bool error_dialog{};
+};
+
+BOOL CALLBACK dismiss_error_dialog(HWND window, LPARAM context) {
+    // EnumThreadWindows carries the test's non-owning context through the Win32 callback ABI.
+    auto& probe = *reinterpret_cast<MenuProbe*>(context);
+    std::array<wchar_t, 32> name{};
+    GetClassNameW(window, name.data(), static_cast<int>(name.size()));
+    if (std::wstring_view{name.data()} == L"#32770") {
+        probe.error_dialog = true;
+        PostMessageW(window, WM_COMMAND, IDOK, 0);
+        PostMessageW(window, WM_CLOSE, 0, 0);
+    }
+    return TRUE;
+}
+
+void require_active_menu(HWND owner) {
+    GUITHREADINFO state{};
+    state.cbSize = sizeof(state);
+    REQUIRE(GetGUIThreadInfo(GetCurrentThreadId(), &state));
+    REQUIRE(state.hwndMenuOwner == owner);
+    REQUIRE((state.flags & GUI_POPUPMENUMODE) != 0);
+}
+
+HWND active_popup() {
+    HWND result{};
+    EnumThreadWindows(
+        GetCurrentThreadId(),
+        [](HWND window, LPARAM context) -> BOOL {
+            std::array<wchar_t, 32> name{};
+            GetClassNameW(window, name.data(), static_cast<int>(name.size()));
+            if (std::wstring_view{name.data()} == L"#32768" && IsWindowVisible(window)) {
+                *reinterpret_cast<HWND*>(context) = window;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&result));
+    return result;
+}
+
+void select_menu_item(steam_tunnel::DesktopShell& shell, const int index) {
+    const HWND popup = active_popup();
+    REQUIRE(popup);
+    MENUBARINFO info{};
+    info.cbSize = sizeof(info);
+    REQUIRE(GetMenuBarInfo(popup, OBJID_CLIENT, 0, &info));
+    RECT item{};
+    REQUIRE(GetMenuItemRect(nullptr, info.hMenu, index, &item));
+    POINT click{item.left + 10, item.top + 5};
+    REQUIRE(ScreenToClient(popup, &click));
+    const auto point = MAKELPARAM(click.x, click.y);
+    REQUIRE(PostMessageW(popup, WM_MOUSEMOVE, 0, point));
+    REQUIRE(PostMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, point));
+    REQUIRE(PostMessageW(popup, WM_LBUTTONUP, 0, point));
+    shell.pump();
+}
+
+void require_no_active_menu() {
+    GUITHREADINFO state{};
+    state.cbSize = sizeof(state);
+    REQUIRE(GetGUIThreadInfo(GetCurrentThreadId(), &state));
+    REQUIRE(state.hwndMenuOwner == nullptr);
+    REQUIRE((state.flags & GUI_POPUPMENUMODE) == 0);
+}
+
+} // namespace
 
 TEST_CASE("Desktop activation forwards full Lobby IDs and shutdown on the owning thread") {
     const std::wstring key = L"SteamTunnel.NativeTest." + std::to_wstring(GetCurrentProcessId());
@@ -46,25 +120,55 @@ TEST_CASE("Desktop shell rejects missing activation handlers") {
                       std::invalid_argument);
 }
 
-TEST_CASE("Open tray menus keep the application pump responsive") {
+TEST_CASE("Tray menus reopen while active and keep the application pump responsive") {
     const std::wstring key = L"SteamTunnel.MenuTest." + std::to_wstring(GetCurrentProcessId());
     bool quit{};
-    steam_tunnel::DesktopShell shell{[](std::uint64_t) {}, [&] { quit = true; }, key, false};
+    std::size_t opens{};
+    steam_tunnel::DesktopShell shell{[&](std::uint64_t) { ++opens; }, [&] { quit = true; }, key,
+                                     false};
     REQUIRE(shell.start());
     const HWND window = FindWindowW(key.c_str(), nullptr);
-    std::jthread dismiss{[window] {
-        // Bound failure duration if a future implementation accidentally restores a modal menu.
-        std::this_thread::sleep_for(std::chrono::milliseconds{500});
-        PostMessageW(window, WM_CANCELMODE, 0, 0);
+    MenuProbe probe;
+    const DWORD owner_thread = GetCurrentThreadId();
+    std::jthread dismiss{[&](const std::stop_token stop) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+        while (!stop.stop_requested()) {
+            EnumThreadWindows(owner_thread, dismiss_error_dialog, reinterpret_cast<LPARAM>(&probe));
+            // Bound failures caused by either an error dialog or accidental modal tracking.
+            if (std::chrono::steady_clock::now() >= deadline)
+                PostMessageW(window, WM_CANCELMODE, 0, 0);
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        }
     }};
+    for (const auto event : {WM_CONTEXTMENU, WM_CONTEXTMENU, WM_RBUTTONUP}) {
+        REQUIRE(PostMessageW(window, WM_APP + 1, 0, event));
+        const auto start = std::chrono::steady_clock::now();
+        shell.pump();
+        REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::milliseconds{400});
+        REQUIRE_FALSE(probe.error_dialog.load());
+        require_active_menu(window);
+    }
+    select_menu_item(shell, 0);
+    REQUIRE(opens == 1);
+    REQUIRE_FALSE(quit);
+    require_no_active_menu();
     REQUIRE(PostMessageW(window, WM_APP + 1, 0, WM_CONTEXTMENU));
-    const auto start = std::chrono::steady_clock::now();
     shell.pump();
-    const auto duration = std::chrono::steady_clock::now() - start;
-    REQUIRE(duration < std::chrono::milliseconds{400});
-    REQUIRE(PostMessageW(window, WM_COMMAND, 2, 0));
+    require_active_menu(window);
+    REQUIRE(PostMessageW(active_popup(), WM_KEYDOWN, VK_ESCAPE, 0));
     shell.pump();
+    require_no_active_menu();
+    REQUIRE(opens == 1);
+    REQUIRE_FALSE(quit);
+    REQUIRE(PostMessageW(window, WM_APP + 1, 0, WM_CONTEXTMENU));
+    shell.pump();
+    require_active_menu(window);
+    select_menu_item(shell, 2);
     REQUIRE(quit);
+    REQUIRE(opens == 1);
+    require_no_active_menu();
+    REQUIRE_FALSE(probe.error_dialog.load());
+    dismiss.request_stop();
     dismiss.join();
     shell.pump();
 }
