@@ -7,10 +7,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -80,6 +82,16 @@ void require_no_active_menu() {
     REQUIRE(GetGUIThreadInfo(GetCurrentThreadId(), &state));
     REQUIRE(state.hwndMenuOwner == nullptr);
     REQUIRE((state.flags & GUI_POPUPMENUMODE) == 0);
+}
+
+bool is_above(HWND upper, HWND lower) {
+    for (HWND window = GetTopWindow(nullptr); window; window = GetWindow(window, GW_HWNDNEXT)) {
+        if (window == upper)
+            return true;
+        if (window == lower)
+            return false;
+    }
+    return false;
 }
 
 } // namespace
@@ -171,4 +183,37 @@ TEST_CASE("Tray menus reopen while active and keep the application pump responsi
     dismiss.request_stop();
     dismiss.join();
     shell.pump();
+}
+
+TEST_CASE("Tray menus appear above topmost overlays and release their temporary owner") {
+    const std::wstring key = L"SteamTunnel.MenuZOrder." + std::to_wstring(GetCurrentProcessId());
+    steam_tunnel::DesktopShell shell{[](std::uint64_t) {}, [] {}, key, false};
+    REQUIRE(shell.start());
+    const HWND owner = FindWindowW(key.c_str(), nullptr);
+    REQUIRE_FALSE(IsWindowVisible(owner));
+    using WindowHandle = std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)>;
+    const WindowHandle overlay{CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"STATIC",
+                                               L"Tray overlay test", WS_POPUP | WS_VISIBLE, -32000,
+                                               -32000, 1, 1, nullptr, nullptr,
+                                               GetModuleHandleW(nullptr), nullptr),
+                               &DestroyWindow};
+    REQUIRE(overlay);
+    REQUIRE(PostMessageW(owner, WM_APP + 1, 0, WM_CONTEXTMENU));
+    shell.pump();
+    const HWND popup = active_popup();
+    REQUIRE(popup);
+    REQUIRE(IsWindowVisible(owner));
+    RECT owner_bounds{};
+    REQUIRE(GetWindowRect(owner, &owner_bounds));
+    REQUIRE(owner_bounds.right == owner_bounds.left);
+    REQUIRE(owner_bounds.bottom == owner_bounds.top);
+    REQUIRE((GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0);
+    REQUIRE((GetWindowLongPtrW(popup, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0);
+    REQUIRE(is_above(popup, overlay.get()));
+    REQUIRE(PostMessageW(popup, WM_KEYDOWN, VK_ESCAPE, 0));
+    shell.pump();
+    require_no_active_menu();
+    REQUIRE_FALSE(IsWindowVisible(owner));
+    REQUIRE((GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0);
+    REQUIRE((GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_APPWINDOW) == 0);
 }

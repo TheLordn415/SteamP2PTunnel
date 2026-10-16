@@ -27,6 +27,7 @@ class DesktopShell::Impl final {
     }
 
     ~Impl() {
+        release_menu_owner();
         if (tray_added_)
             Shell_NotifyIconW(NIM_DELETE, &icon_);
         if (menu_)
@@ -73,8 +74,8 @@ class DesktopShell::Impl final {
         if (!RegisterClassExW(&window_class))
             throw std::runtime_error("Cannot register the tray window class");
         registered_ = true;
-        window_ = CreateWindowExW(WS_EX_TOOLWINDOW, key_.c_str(), L"Steam P2P Tunnel", 0, 0, 0, 0,
-                                  0, nullptr, nullptr, instance, this);
+        window_ = CreateWindowExW(WS_EX_TOOLWINDOW, key_.c_str(), L"Steam P2P Tunnel", WS_POPUP, 0,
+                                  0, 0, 0, nullptr, nullptr, instance, this);
         if (!window_)
             throw std::runtime_error("Cannot create the tray window");
 
@@ -99,6 +100,13 @@ class DesktopShell::Impl final {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        if (menu_owner_shown_) {
+            GUITHREADINFO state{};
+            state.cbSize = sizeof(state);
+            if (GetGUIThreadInfo(GetCurrentThreadId(), &state) &&
+                (state.hwndMenuOwner != window_ || (state.flags & GUI_POPUPMENUMODE) == 0))
+                release_menu_owner();
+        }
     }
 
     void set_language(const std::string_view language) {
@@ -120,6 +128,28 @@ class DesktopShell::Impl final {
     bool tray_available() const noexcept { return tray_added_; }
 
   private:
+    void prepare_menu_owner() {
+        // A hidden window cannot be activated reliably. This zero-area tool window gives its
+        // owned menu foreground/topmost placement without creating a visible application window.
+        if (!SetWindowPos(window_, HWND_TOPMOST, 0, 0, 0, 0,
+                          SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE))
+            throw std::runtime_error("Cannot raise the tray menu owner");
+        menu_owner_shown_ = true;
+        if (!SetForegroundWindow(window_))
+            OutputDebugStringW(L"Steam P2P Tunnel: foreground activation was declined\n");
+    }
+
+    void release_menu_owner() noexcept {
+        if (!menu_owner_shown_)
+            return;
+        if (!SetWindowPos(window_, HWND_NOTOPMOST, 0, 0, 0, 0,
+                          SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW | SWP_NOACTIVATE)) {
+            OutputDebugStringW(L"Steam P2P Tunnel: could not hide the tray menu owner\n");
+            return;
+        }
+        menu_owner_shown_ = false;
+    }
+
     void add_tray() {
         if (!show_tray_)
             return;
@@ -171,7 +201,7 @@ class DesktopShell::Impl final {
         menu_ = menu;
         POINT cursor{};
         GetCursorPos(&cursor);
-        SetForegroundWindow(window_);
+        prepare_menu_owner();
         SetLastError(ERROR_SUCCESS);
         if (!TrackPopupMenuEx(menu, TPM_RIGHTBUTTON, cursor.x, cursor.y, window_, nullptr)) {
             const DWORD error = GetLastError();
@@ -222,6 +252,7 @@ class DesktopShell::Impl final {
                     return 0;
                 }
             } catch (const std::exception& error) {
+                self->release_menu_owner();
                 // Exceptions must never unwind through the operating system's callback frame.
                 MessageBoxA(window, error.what(), "Steam P2P Tunnel", MB_OK | MB_ICONERROR);
                 return 0;
@@ -237,6 +268,7 @@ class DesktopShell::Impl final {
     bool show_tray_{};
     bool registered_{};
     bool tray_added_{};
+    bool menu_owner_shown_{};
     HANDLE mutex_{};
     HWND window_{};
     HMENU menu_{};

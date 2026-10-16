@@ -8,7 +8,8 @@
 
 namespace steam_tunnel {
 
-/** @brief Owns a hidden Windows window, tray icon, and single-instance activation endpoint.
+/** @brief Owns a zero-area Windows window, tray icon, and single-instance activation endpoint.
+ * The tool window is activated only while its menu is displayed and stays out of the taskbar.
  * All methods and callbacks run on the constructing thread, which must regularly call pump().
  */
 class DesktopShell final {
