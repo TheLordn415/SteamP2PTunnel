@@ -1,13 +1,17 @@
 #include "steam_tunnel/config.hpp"
 
+#include <Windows.h>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 TEST_CASE("Missing configuration fields use safe defaults") {
     const steam_tunnel::AppConfig config = steam_tunnel::parse_config("{}");
@@ -217,5 +221,56 @@ TEST_CASE("Atomic settings saves preserve the original backup across repeated wr
     REQUIRE_THROWS_AS(steam_tunnel::save_config(path, config), steam_tunnel::ConfigError);
     REQUIRE(steam_tunnel::load_config(path).language == "uk");
     std::filesystem::remove(path);
+    std::filesystem::remove(backup);
+}
+
+TEST_CASE("Concurrent first launches only publish complete default configuration") {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("steam-tunnel-first-" + std::to_string(GetCurrentProcessId()) + ".json");
+    std::vector<std::exception_ptr> errors(8);
+    std::vector<std::jthread> writers;
+    for (std::size_t index = 0; index < errors.size(); ++index) {
+        writers.emplace_back([&, index] {
+            try {
+                steam_tunnel::create_default_config_if_missing(path);
+                static_cast<void>(steam_tunnel::load_config(path));
+            } catch (...) {
+                errors[index] = std::current_exception();
+            }
+        });
+    }
+    writers.clear();
+    for (const auto& error : errors)
+        REQUIRE_FALSE(error);
+    REQUIRE(steam_tunnel::load_config(path) == steam_tunnel::AppConfig{});
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("Failed atomic replacement preserves settings and permits a later retry") {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("steam-tunnel-locked-" + std::to_string(GetCurrentProcessId()) + ".json");
+    steam_tunnel::create_default_config_if_missing(path);
+    auto next = steam_tunnel::load_config(path);
+    next.language = "uk";
+    const HANDLE locked = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(locked != INVALID_HANDLE_VALUE);
+    const bool rejected = [&] {
+        try {
+            steam_tunnel::save_config(path, next);
+            return false;
+        } catch (const steam_tunnel::ConfigError&) {
+            return true;
+        }
+    }();
+    const bool closed = CloseHandle(locked) != FALSE;
+    REQUIRE(closed);
+    REQUIRE(rejected);
+    REQUIRE(steam_tunnel::load_config(path).language == "auto");
+    steam_tunnel::save_config(path, next);
+    REQUIRE(steam_tunnel::load_config(path).language == "uk");
+    std::filesystem::remove(path);
+    auto backup = path;
+    backup += L".bak";
     std::filesystem::remove(backup);
 }

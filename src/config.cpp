@@ -161,6 +161,35 @@ ConnectionType read_connection_type(const Json& object) {
     throw ConfigError("connection_type must be TCP, UDP, or BOTH");
 }
 
+void write_atomically(const std::filesystem::path& path, const std::string& contents,
+                      const bool replace) {
+    auto temporary = path;
+    temporary += L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." +
+                 std::to_wstring(GetCurrentThreadId());
+    // CREATE_NEW protects unrelated stale files and separates concurrent initial writers.
+    const HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        throw ConfigError("Cannot create temporary configuration file");
+    DWORD written{};
+    const bool saved = WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()),
+                                 &written, nullptr) != FALSE &&
+                       written == contents.size() && FlushFileBuffers(file) != FALSE;
+    const bool closed = CloseHandle(file) != FALSE;
+    if (saved && closed) {
+        const DWORD flags = MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
+        if (MoveFileExW(temporary.c_str(), path.c_str(), flags))
+            return;
+        const DWORD error = GetLastError();
+        if (!replace && (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)) {
+            DeleteFileW(temporary.c_str());
+            return;
+        }
+    }
+    DeleteFileW(temporary.c_str());
+    throw ConfigError("Cannot atomically save configuration");
+}
+
 } // namespace
 
 std::string_view connection_type_name(const ConnectionType type) noexcept {
@@ -276,15 +305,7 @@ void create_default_config_if_missing(const std::filesystem::path& path) {
         return;
     }
 
-    std::ofstream output{path, std::ios::binary | std::ios::out};
-    if (!output) {
-        throw ConfigError("Cannot create default configuration file: " + path.string());
-    }
-    output << serialize_config(AppConfig{});
-    output.flush();
-    if (!output) {
-        throw ConfigError("Cannot write default configuration file: " + path.string());
-    }
+    write_atomically(path, serialize_config(AppConfig{}), false);
 }
 
 void validate_config(const AppConfig& config) {
@@ -385,25 +406,7 @@ void save_config(const std::filesystem::path& path, const AppConfig& config) {
     if (error) {
         throw ConfigError("Cannot inspect configuration: " + error.message());
     }
-    auto temporary = path;
-    temporary += L".tmp." + std::to_wstring(GetCurrentProcessId());
-    // CREATE_NEW prevents replacing an unrelated file left by another writer.
-    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        throw ConfigError("Cannot create temporary configuration file");
-    }
-    DWORD written{};
-    const bool saved = WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()),
-                                 &written, nullptr) != FALSE &&
-                       written == contents.size() && FlushFileBuffers(file) != FALSE;
-    const bool closed = CloseHandle(file) != FALSE;
-    if (!saved || !closed ||
-        !MoveFileExW(temporary.c_str(), path.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temporary.c_str());
-        throw ConfigError("Cannot atomically save configuration");
-    }
+    write_atomically(path, contents, true);
 }
 
 } // namespace steam_tunnel
