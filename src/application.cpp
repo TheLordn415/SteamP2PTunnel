@@ -175,6 +175,7 @@ class Application::Impl final {
 
             lobby_manager_ = std::make_unique<LobbyManager>();
             steam_transport_ = std::make_unique<SteamTransport>();
+            steam_transport_->set_queue_limit(effective_queue_limit(config_));
             signal_guard_ = std::make_unique<ConsoleSignalGuard>(stop_requested_);
             configure_callbacks();
             publish_status_snapshot();

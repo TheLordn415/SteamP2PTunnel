@@ -82,8 +82,8 @@ steam_connection_state_name(ESteamNetworkingConnectionState state) noexcept;
 [[nodiscard]] std::string_view
 steam_networking_availability_name(ESteamNetworkingAvailability availability) noexcept;
 [[nodiscard]] int steam_send_flags(DeliveryMode mode) noexcept;
-[[nodiscard]] std::optional<SendOutcome>
-classify_steam_send_result(DeliveryMode mode, EResult result) noexcept;
+[[nodiscard]] std::optional<SendOutcome> classify_steam_send_result(DeliveryMode mode,
+                                                                    EResult result) noexcept;
 
 /** @brief Owned copy of one reliable SteamNetworkingSockets message. */
 struct TransportMessage {
@@ -106,6 +106,9 @@ class SteamTransport final {
     SteamTransport(SteamTransport&&) = delete;
     SteamTransport& operator=(SteamTransport&&) = delete;
 
+    /** @brief Configures the data budget before creating listeners or connections. */
+    void set_queue_limit(std::size_t bytes);
+
     /** @brief Creates the Host P2P listener on the configured virtual port. */
     void start_listener(std::uint16_t virtual_port);
 
@@ -114,8 +117,7 @@ class SteamTransport final {
                                               std::uint16_t virtual_port);
 
     /** @brief Sends one message with the requested delivery guarantees. */
-    [[nodiscard]] SendOutcome send(HSteamNetConnection connection,
-                                   std::span<const std::byte> data,
+    [[nodiscard]] SendOutcome send(HSteamNetConnection connection, std::span<const std::byte> data,
                                    DeliveryMode mode = DeliveryMode::reliable) const;
 
     /** @brief Drains up to max_messages messages from the shared poll group. */
@@ -172,6 +174,7 @@ class SteamTransport final {
 
     ISteamNetworkingSockets* sockets_{};
     ISteamNetworkingUtils* utils_{};
+    std::size_t queue_limit_bytes_{4U * 1024U * 1024U};
     HSteamListenSocket listener_{k_HSteamListenSocket_Invalid};
     HSteamNetPollGroup poll_group_{k_HSteamNetPollGroup_Invalid};
     mutable std::mutex mutex_;

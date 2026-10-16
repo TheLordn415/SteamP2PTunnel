@@ -61,9 +61,8 @@ TunnelSession::TunnelSession(asio::io_context& io_context, TunnelSessionOptions 
       pending_bytes_handler_{std::move(pending_bytes_handler)},
       close_transport_handler_{std::move(close_transport_handler)},
       state_handler_{std::move(state_handler)}, ready_handler_{std::move(ready_handler)},
-      udp_delivery_handler_{std::move(udp_delivery_handler)},
-      handshake_timer_{strand_}, health_timer_{strand_},
-      aggregation_timer_{strand_}, backpressure_timer_{strand_},
+      udp_delivery_handler_{std::move(udp_delivery_handler)}, handshake_timer_{strand_},
+      health_timer_{strand_}, aggregation_timer_{strand_}, backpressure_timer_{strand_},
       last_incoming_activity_{std::chrono::steady_clock::now()},
       last_ping_sent_{last_incoming_activity_} {
     if (options_.remote_steam_id == 0U || !send_handler_ || !pending_bytes_handler_ ||
@@ -129,8 +128,8 @@ bool TunnelSession::try_attach_client_socket(asio::ip::tcp::socket socket) {
 }
 
 void TunnelSession::receive_local_udp_datagram(const std::span<const std::byte> datagram) {
-    if (!supports_udp(options_.connection_type) || datagram.size() >
-                                                      TunnelProtocol::max_udp_datagram_payload_size) {
+    if (!supports_udp(options_.connection_type) ||
+        datagram.size() > TunnelProtocol::max_udp_datagram_payload_size) {
         udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
         return;
     }
@@ -142,12 +141,13 @@ void TunnelSession::receive_local_udp_datagram(const std::span<const std::byte> 
             return;
         }
         const std::size_t size = datagram.size();
-        if (self->send_frame(Frame{
-                .type = FrameType::udp_datagram,
-                .channel_id = TunnelProtocol::udp_channel_id,
-                .payload = std::move(datagram),
-            },
-                             DeliveryMode::unreliable_no_delay)) {
+        if (self->send_frame(
+                Frame{
+                    .type = FrameType::udp_datagram,
+                    .channel_id = TunnelProtocol::udp_channel_id,
+                    .payload = std::move(datagram),
+                },
+                DeliveryMode::unreliable_no_delay)) {
             self->udp_to_steam_datagrams_.fetch_add(1U, std::memory_order_relaxed);
             self->udp_to_steam_bytes_.fetch_add(size, std::memory_order_relaxed);
             self->udp_active_ = true;
@@ -306,7 +306,8 @@ void TunnelSession::complete_host_session_open(const std::error_code& error) {
     udp_preparing_ = false;
     if (error) {
         udp_error_ = true;
-        const std::string message = portable_error_message("Target UDP endpoint unavailable", error);
+        const std::string message =
+            portable_error_message("Target UDP endpoint unavailable", error);
         static_cast<void>(send_frame(TunnelProtocol::make_result(
             FrameType::session_open_response, 0U,
             ResultMessage{.result_code = backend_unavailable, .message = message})));
@@ -314,9 +315,8 @@ void TunnelSession::complete_host_session_open(const std::error_code& error) {
         return;
     }
     peer_ready_ = true;
-    if (!send_frame(TunnelProtocol::make_result(
-            FrameType::session_open_response, 0U,
-            ResultMessage{.result_code = 0U, .message = {}}))) {
+    if (!send_frame(TunnelProtocol::make_result(FrameType::session_open_response, 0U,
+                                                ResultMessage{.result_code = 0U, .message = {}}))) {
         return;
     }
     update_observable_state("Peer session established");
@@ -436,8 +436,7 @@ void TunnelSession::begin_host_backend_connect(const std::uint32_t channel_id) {
         options_.target_host, options_.target_port, options_.handshake_timeout,
         [self, channel_id](TcpConnectResult result) mutable {
             asio::post(self->strand_, [self, channel_id, result = std::move(result)]() mutable {
-                if (self->state_ == SessionState::stopped ||
-                    self->tcp_channel_id_ != channel_id) {
+                if (self->state_ == SessionState::stopped || self->tcp_channel_id_ != channel_id) {
                     return;
                 }
                 self->connector_.reset();
@@ -446,11 +445,12 @@ void TunnelSession::begin_host_backend_connect(const std::uint32_t channel_id) {
                         result.error
                             ? portable_error_message("Target TCP server unavailable", result.error)
                             : "Target TCP server connection returned no socket";
-                    static_cast<void>(self->send_frame(TunnelProtocol::make_result(
-                        FrameType::tcp_open_response, channel_id, ResultMessage{
-                                .result_code = backend_unavailable,
-                                .message = message,
-                            })));
+                    static_cast<void>(self->send_frame(
+                        TunnelProtocol::make_result(FrameType::tcp_open_response, channel_id,
+                                                    ResultMessage{
+                                                        .result_code = backend_unavailable,
+                                                        .message = message,
+                                                    })));
                     self->clear_stream_resources();
                     self->update_observable_state(message);
                     return;
@@ -535,7 +535,9 @@ void TunnelSession::begin_tcp_read() {
 
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     tcp_socket_->async_read_some(
-        asio::buffer(read_buffer_),
+        asio::buffer(read_buffer_.data(),
+                     std::min(read_buffer_.size(),
+                              options_.queue_limit_bytes - pending - TunnelProtocol::header_size)),
         asio::bind_executor(strand_,
                             [self](const std::error_code& error, const std::size_t transferred) {
                                 self->on_tcp_read(error, transferred);
@@ -580,15 +582,16 @@ void TunnelSession::on_tcp_read(const std::error_code& error, const std::size_t 
 
 void TunnelSession::append_tcp_data(const std::span<const std::byte> data) {
     aggregate_buffer_.insert(aggregate_buffer_.end(), data.begin(), data.end());
-    while (aggregate_buffer_.size() >= TunnelProtocol::max_tcp_data_payload_size) {
-        std::vector<std::byte> payload{
-            aggregate_buffer_.begin(),
-            aggregate_buffer_.begin() +
-                static_cast<std::ptrdiff_t>(TunnelProtocol::max_tcp_data_payload_size)};
-        aggregate_buffer_.erase(
-            aggregate_buffer_.begin(),
-            aggregate_buffer_.begin() +
-                static_cast<std::ptrdiff_t>(TunnelProtocol::max_tcp_data_payload_size));
+    const std::size_t payload_limit =
+        std::min(TunnelProtocol::max_tcp_data_payload_size,
+                 options_.queue_limit_bytes - TunnelProtocol::header_size);
+    while (aggregate_buffer_.size() >= payload_limit) {
+        std::vector<std::byte> payload{aggregate_buffer_.begin(),
+                                       aggregate_buffer_.begin() +
+                                           static_cast<std::ptrdiff_t>(payload_limit)};
+        aggregate_buffer_.erase(aggregate_buffer_.begin(),
+                                aggregate_buffer_.begin() +
+                                    static_cast<std::ptrdiff_t>(payload_limit));
         if (!send_data(std::move(payload))) {
             return;
         }
@@ -715,6 +718,13 @@ bool TunnelSession::send_frame(const Frame& frame, const DeliveryMode mode) {
     }
     try {
         const std::vector<std::byte> wire = TunnelProtocol::serialize(frame);
+        if (mode == DeliveryMode::unreliable_no_delay) {
+            const auto pending = pending_bytes_handler_();
+            if (wire.size() >
+                options_.queue_limit_bytes - std::min(pending, options_.queue_limit_bytes)) {
+                return false;
+            }
+        }
         return send_handler_(wire, mode) == SendOutcome::queued;
     } catch (const std::exception& error) {
         terminate(std::string{"Failed to send Steam message: "} + error.what(), true);
@@ -728,7 +738,7 @@ bool TunnelSession::send_data(std::vector<std::byte> payload) {
     }
     try {
         const std::size_t pending = pending_bytes_handler_();
-        if (payload.size() >
+        if (payload.size() + TunnelProtocol::header_size >
             options_.queue_limit_bytes - std::min(pending, options_.queue_limit_bytes)) {
             close_stream(close_queue_overflow, "Steam send queue limit exceeded", true);
             return false;
@@ -756,9 +766,8 @@ void TunnelSession::protocol_violation(const std::string& reason) {
 void TunnelSession::close_stream(const std::uint16_t code, const std::string& reason,
                                  const bool notify_remote) {
     if (notify_remote && tcp_channel_id_ != 0U) {
-        static_cast<void>(send_frame(
-            TunnelProtocol::make_tcp_close(tcp_channel_id_,
-                                           CloseMessage{.code = code, .message = reason})));
+        static_cast<void>(send_frame(TunnelProtocol::make_tcp_close(
+            tcp_channel_id_, CloseMessage{.code = code, .message = reason})));
     }
     clear_stream_resources();
     if (state_ != SessionState::stopped) {

@@ -190,12 +190,23 @@ SteamTransport::~SteamTransport() {
     shutdown();
 }
 
+void SteamTransport::set_queue_limit(const std::size_t bytes) {
+    if (bytes < 32768U || bytes > 64U * 1024U * 1024U) {
+        throw SteamTransportError("Invalid Steam send queue budget");
+    }
+    queue_limit_bytes_ = bytes;
+}
+
 void SteamTransport::start_listener(const std::uint16_t virtual_port) {
     if (listener_ != k_HSteamListenSocket_Invalid) {
         throw SteamTransportError("P2P listener is already active");
     }
     ensure_poll_group();
-    listener_ = sockets_->CreateListenSocketP2P(static_cast<int>(virtual_port), 0, nullptr);
+    SteamNetworkingConfigValue_t buffer;
+    // Leave room for control frames even while the data queue is saturated.
+    buffer.SetInt32(k_ESteamNetworkingConfig_SendBufferSize,
+                    static_cast<std::int32_t>(queue_limit_bytes_ + 65536U));
+    listener_ = sockets_->CreateListenSocketP2P(static_cast<int>(virtual_port), 1, &buffer);
     if (listener_ == k_HSteamListenSocket_Invalid) {
         throw SteamTransportError("Failed to create the P2P listener");
     }
@@ -211,8 +222,11 @@ HSteamNetConnection SteamTransport::connect(const std::uint64_t remote_steam_id,
     SteamNetworkingIdentity identity;
     identity.Clear();
     identity.SetSteamID64(remote_steam_id);
+    SteamNetworkingConfigValue_t buffer;
+    buffer.SetInt32(k_ESteamNetworkingConfig_SendBufferSize,
+                    static_cast<std::int32_t>(queue_limit_bytes_ + 65536U));
     const HSteamNetConnection connection =
-        sockets_->ConnectP2P(identity, static_cast<int>(virtual_port), 0, nullptr);
+        sockets_->ConnectP2P(identity, static_cast<int>(virtual_port), 1, &buffer);
     if (connection == k_HSteamNetConnection_Invalid) {
         throw SteamTransportError("Failed to start the P2P connection");
     }
@@ -244,8 +258,8 @@ SendOutcome SteamTransport::send(const HSteamNetConnection connection,
     }
 
     const EResult result = sockets_->SendMessageToConnection(
-        connection, data.data(), static_cast<std::uint32_t>(data.size()),
-        steam_send_flags(mode), nullptr);
+        connection, data.data(), static_cast<std::uint32_t>(data.size()), steam_send_flags(mode),
+        nullptr);
     if (const std::optional<SendOutcome> outcome = classify_steam_send_result(mode, result)) {
         return *outcome;
     }
@@ -299,7 +313,8 @@ std::size_t SteamTransport::pending_reliable_bytes(const HSteamNetConnection con
     if (!statistics) {
         return 0U;
     }
-    return statistics->pending_reliable_bytes;
+    return statistics->pending_reliable_bytes + statistics->pending_unreliable_bytes +
+           statistics->sent_unacknowledged_reliable_bytes;
 }
 
 std::optional<ConnectionStatistics>
