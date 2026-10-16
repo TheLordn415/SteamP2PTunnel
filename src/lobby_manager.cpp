@@ -150,7 +150,9 @@ MetadataValidationResult validate_lobby_metadata(const LobbyMetadata& actual,
     if (actual.application_version != expected.application_version) {
         return {false, "Lobby application_version is incompatible"};
     }
-    if (actual.tunnel_type != expected.tunnel_type) {
+    if ((actual.tunnel_type != "tcp" && actual.tunnel_type != "udp" &&
+         actual.tunnel_type != "both") ||
+        (!expected.tunnel_type.empty() && actual.tunnel_type != expected.tunnel_type)) {
         return {false, "Lobby tunnel_type is unsupported"};
     }
     if (actual.host_steam_id == 0U ||
@@ -188,7 +190,8 @@ LobbyManager::~LobbyManager() {
     leave_lobby();
 }
 
-void LobbyManager::create_lobby(const LobbyMetadata& metadata, CompletionHandler handler) {
+void LobbyManager::create_lobby(const LobbyMetadata& metadata, CompletionHandler handler,
+                                const std::string_view visibility) {
     if (create_result_.IsActive() || join_result_.IsActive()) {
         throw LobbyError("A Lobby operation is already active");
     }
@@ -196,11 +199,15 @@ void LobbyManager::create_lobby(const LobbyMetadata& metadata, CompletionHandler
         throw LobbyError("max_clients must be between 1 and 8");
     }
 
+    if (visibility != "friends_only" && visibility != "private") {
+        throw LobbyError("Unsupported Lobby visibility");
+    }
     pending_metadata_ = metadata;
     pending_cancelled_ = false;
     completion_handler_ = std::move(handler);
     const SteamAPICall_t call = SteamMatchmaking()->CreateLobby(
-        k_ELobbyTypeFriendsOnly, static_cast<int>(metadata.max_clients) + 1);
+        visibility == "private" ? k_ELobbyTypePrivate : k_ELobbyTypeFriendsOnly,
+        static_cast<int>(metadata.max_clients) + 1);
     create_result_.Set(call, this, &LobbyManager::on_lobby_created);
 }
 
@@ -285,6 +292,10 @@ LobbyMetadata LobbyManager::metadata() const {
     result.session_nonce = get_lobby_data(lobby, session_nonce_key);
     result.max_clients =
         parse_integer<std::uint8_t>(get_lobby_data(lobby, max_clients_key), max_clients_key.data());
+    const auto virtual_port = get_lobby_data(lobby, "steam_virtual_port");
+    result.steam_virtual_port =
+        virtual_port.empty() ? 0U
+                             : parse_integer<std::uint16_t>(virtual_port, "steam_virtual_port");
     return result;
 }
 
@@ -427,7 +438,7 @@ bool LobbyManager::write_metadata(const LobbyMetadata& metadata) const {
         return false;
     }
     const CSteamID lobby{lobby_id_};
-    const std::array<std::pair<std::string_view, std::string>, 8> values{{
+    const std::array<std::pair<std::string_view, std::string>, 9> values{{
         {project_id_key, metadata.project_id},
         {protocol_version_key, metadata.protocol_version},
         {application_version_key, metadata.application_version},
@@ -436,6 +447,7 @@ bool LobbyManager::write_metadata(const LobbyMetadata& metadata) const {
         {session_status_key, metadata.session_status},
         {session_nonce_key, metadata.session_nonce},
         {max_clients_key, std::to_string(metadata.max_clients)},
+        {"steam_virtual_port", std::to_string(metadata.steam_virtual_port)},
     }};
     for (const auto& [key, value] : values) {
         if (!SteamMatchmaking()->SetLobbyData(lobby, key.data(), value.c_str())) {

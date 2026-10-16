@@ -23,6 +23,7 @@ struct LobbyMetadata {
     std::string session_status{"waiting"};
     std::string session_nonce;
     std::uint8_t max_clients{8};
+    std::uint16_t steam_virtual_port{};
 };
 
 /** @brief Result of comparing untrusted Lobby metadata with expected values. */
@@ -114,8 +115,9 @@ class LobbyManager final {
     LobbyManager(LobbyManager&&) = delete;
     LobbyManager& operator=(LobbyManager&&) = delete;
 
-    /** @brief Creates and populates a FriendsOnly Lobby. */
-    void create_lobby(const LobbyMetadata& metadata, CompletionHandler handler);
+    /** @brief Creates and populates a FriendsOnly or Private Lobby. */
+    void create_lobby(const LobbyMetadata& metadata, CompletionHandler handler,
+                      std::string_view visibility = "friends_only");
 
     /** @brief Joins a Lobby by its numeric Steam ID. */
     void join_lobby(std::uint64_t lobby_id, CompletionHandler handler);

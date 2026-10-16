@@ -57,6 +57,7 @@ class SteamRuntime final {
 
   private:
     void on_lobby_join_requested(GameLobbyJoinRequested_t* event);
+    void on_rich_join_requested(GameRichPresenceJoinRequested_t* event);
     static void validate_app_id_file(const std::filesystem::path& path,
                                      std::uint32_t expected_app_id);
 
@@ -65,6 +66,7 @@ class SteamRuntime final {
     std::uint64_t current_user_id_{};
     LobbyJoinHandler lobby_join_handler_;
     CCallbackManual<SteamRuntime, GameLobbyJoinRequested_t> lobby_join_callback_;
+    CCallbackManual<SteamRuntime, GameRichPresenceJoinRequested_t> rich_join_callback_;
 };
 
 } // namespace steam_tunnel

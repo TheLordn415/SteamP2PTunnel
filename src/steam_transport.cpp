@@ -475,6 +475,10 @@ void SteamTransport::force_relay_cluster(const std::string_view pop_code) const 
                                             value.c_str())) {
         throw SteamTransportError("Steam rejected the forced relay cluster setting");
     }
+    if (!utils_->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,
+                                           pop_code.empty() ? -1 : 0)) {
+        throw SteamTransportError("Steam rejected the P2P routing policy");
+    }
 }
 
 void SteamTransport::on_connection_status_changed(

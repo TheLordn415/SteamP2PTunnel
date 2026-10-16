@@ -30,6 +30,18 @@ TEST_CASE("Matching Lobby metadata is accepted") {
     REQUIRE(result.error.empty());
 }
 
+TEST_CASE("Client can adopt supported Host protocols while rejecting unrecognized types") {
+    auto actual = valid_metadata();
+    auto expected = actual;
+    expected.tunnel_type.clear();
+    for (const auto type : {"tcp", "udp", "both"}) {
+        actual.tunnel_type = type;
+        REQUIRE(steam_tunnel::validate_lobby_metadata(actual, expected).valid);
+    }
+    actual.tunnel_type = "unknown";
+    REQUIRE_FALSE(steam_tunnel::validate_lobby_metadata(actual, expected).valid);
+}
+
 TEST_CASE("Foreign project metadata is rejected") {
     steam_tunnel::LobbyMetadata actual = valid_metadata();
     const steam_tunnel::LobbyMetadata expected = actual;
@@ -88,10 +100,9 @@ TEST_CASE("Lobby kick parser rejects malformed and unrelated messages") {
     REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message("hello"));
     REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message("steam-network-lobby:kick:v1:"));
     REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message("steam-network-lobby:kick:v1:0"));
+    REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message("steam-network-lobby:kick:v1:123extra"));
     REQUIRE_FALSE(
-        steam_tunnel::parse_lobby_kick_message("steam-network-lobby:kick:v1:123extra"));
-    REQUIRE_FALSE(steam_tunnel::parse_lobby_kick_message(
-        "steam-network-lobby:kick:v2:76561198000000000"));
+        steam_tunnel::parse_lobby_kick_message("steam-network-lobby:kick:v2:76561198000000000"));
 }
 
 TEST_CASE("Lobby kick encoder rejects a zero SteamID") {
@@ -136,11 +147,11 @@ TEST_CASE("Only a local departure invalidates the active Lobby") {
          .steam_id = local_steam_id,
          .change = steam_tunnel::LobbyMembershipChange::entered},
         local_steam_id));
-    REQUIRE_FALSE(steam_tunnel::invalidates_local_lobby(
-        {.lobby_id = lobby_id,
-         .steam_id = remote_steam_id,
-         .change = steam_tunnel::LobbyMembershipChange::left},
-        local_steam_id));
+    REQUIRE_FALSE(
+        steam_tunnel::invalidates_local_lobby({.lobby_id = lobby_id,
+                                               .steam_id = remote_steam_id,
+                                               .change = steam_tunnel::LobbyMembershipChange::left},
+                                              local_steam_id));
 }
 
 TEST_CASE("Lobby ownership requires the local member and expected owner") {
@@ -153,15 +164,14 @@ TEST_CASE("Lobby ownership requires the local member and expected owner") {
     const std::array members{local_steam_id, host_steam_id};
 
     REQUIRE(steam_tunnel::evaluate_lobby_ownership(lobby_id, local_steam_id, host_steam_id,
-                                                    host_steam_id, members) ==
-            LobbyOwnershipStatus::valid);
-    REQUIRE(steam_tunnel::evaluate_lobby_ownership(0U, local_steam_id, host_steam_id,
-                                                    host_steam_id, members) ==
-            LobbyOwnershipStatus::inactive);
+                                                   host_steam_id,
+                                                   members) == LobbyOwnershipStatus::valid);
+    REQUIRE(steam_tunnel::evaluate_lobby_ownership(0U, local_steam_id, host_steam_id, host_steam_id,
+                                                   members) == LobbyOwnershipStatus::inactive);
     REQUIRE(steam_tunnel::evaluate_lobby_ownership(lobby_id, replacement_owner_id, host_steam_id,
-                                                    host_steam_id, members) ==
+                                                   host_steam_id, members) ==
             LobbyOwnershipStatus::local_user_missing);
     REQUIRE(steam_tunnel::evaluate_lobby_ownership(lobby_id, local_steam_id, host_steam_id,
-                                                    replacement_owner_id, members) ==
+                                                   replacement_owner_id, members) ==
             LobbyOwnershipStatus::owner_mismatch);
 }

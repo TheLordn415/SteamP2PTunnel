@@ -655,6 +655,9 @@ class Application::Impl final {
 
     void start_host() {
         phase_ = "creating";
+        steam_transport_->set_queue_limit(effective_queue_limit(config_));
+        steam_transport_->force_relay_cluster(config_.relay_mode == "manual" ? config_.relay_pop
+                                                                             : "");
         session_nonce_ = generate_session_nonce();
         const LobbyMetadata metadata{
             .project_id = config_.expected_project_id,
@@ -665,6 +668,7 @@ class Application::Impl final {
             .session_status = "waiting",
             .session_nonce = encode_session_nonce(session_nonce_),
             .max_clients = config_.max_clients,
+            .steam_virtual_port = config_.steam_virtual_port,
         };
 
         steam_transport_->set_authorization_handler([this](const std::uint64_t remote_id) {
@@ -689,27 +693,32 @@ class Application::Impl final {
                   << "Target endpoint (" << connection_type_name(config_.connection_type)
                   << "): " << config_.target_host << ':' << config_.target_port << '\n';
 
-        lobby_manager_->create_lobby(metadata, [this](const std::uint64_t lobby_id,
-                                                      std::string error) {
-            if (!error.empty()) {
-                fail(std::move(error));
-                return;
-            }
-            try {
-                steam_transport_->start_listener(config_.steam_virtual_port);
-                std::cout << "Lobby created: " << lobby_id << '\n' << "Waiting for clients...\n";
-                spdlog::info("Lobby {} created for up to {} clients", lobby_id,
-                             config_.max_clients);
-                phase_ = "lobby";
-                publish_status_snapshot();
-                schedule_status_page_open();
-                if (!lobby_manager_->invite_friends()) {
-                    spdlog::warn("Steam Overlay invitation dialog was not opened");
+        lobby_manager_->create_lobby(
+            metadata,
+            [this](const std::uint64_t lobby_id, std::string error) {
+                if (!error.empty()) {
+                    fail(std::move(error));
+                    return;
                 }
-            } catch (const std::exception& exception) {
-                fail(exception.what());
-            }
-        });
+                try {
+                    steam_transport_->start_listener(config_.steam_virtual_port);
+                    std::cout << "Lobby created: " << lobby_id << '\n'
+                              << "Waiting for clients...\n";
+                    spdlog::info("Lobby {} created for up to {} clients", lobby_id,
+                                 config_.max_clients);
+                    phase_ = "lobby";
+                    publish_status_snapshot();
+                    schedule_status_page_open();
+                    SteamFriends()->SetRichPresence(
+                        "connect", ("+connect_lobby " + std::to_string(lobby_id)).c_str());
+                    if (!gui_mode_ && !lobby_manager_->invite_friends()) {
+                        spdlog::warn("Steam Overlay invitation dialog was not opened");
+                    }
+                } catch (const std::exception& exception) {
+                    fail(exception.what());
+                }
+            },
+            config_.lobby_type);
     }
 
     void start_client() {
@@ -746,7 +755,7 @@ class Application::Impl final {
                         .project_id = config_.expected_project_id,
                         .protocol_version = std::to_string(TunnelProtocol::version),
                         .application_version = std::string{application_version},
-                        .tunnel_type = std::string{connection_type_name(config_.connection_type)},
+                        .tunnel_type = {},
                         .host_steam_id = lobby_manager_->owner_id(),
                         .session_status = {},
                         .session_nonce = {},
@@ -761,6 +770,10 @@ class Application::Impl final {
                         return;
                     }
 
+                    config_.connection_type = actual.tunnel_type == "tcp"   ? ConnectionType::tcp
+                                              : actual.tunnel_type == "udp" ? ConnectionType::udp
+                                                                            : ConnectionType::both;
+                    config_.steam_virtual_port = actual.steam_virtual_port;
                     session_nonce_ = decode_session_nonce(actual.session_nonce);
                     client_host_id_ = actual.host_steam_id;
                     client_lobby_id_ = joined_lobby;
@@ -786,7 +799,10 @@ class Application::Impl final {
         if (!ensure_client_lobby_valid("Cannot start a Client P2P connection")) {
             return;
         }
-        if (forced_pop) {
+        steam_transport_->set_queue_limit(effective_queue_limit(config_));
+        if (config_.relay_mode == "manual") {
+            steam_transport_->force_relay_cluster(config_.relay_pop);
+        } else if (forced_pop) {
             steam_transport_->force_relay_cluster(forced_pop->code);
         } else {
             steam_transport_->force_relay_cluster({});
@@ -1113,6 +1129,10 @@ class Application::Impl final {
     }
 
     void begin_pop_fallback() {
+        if (config_.relay_mode == "manual") {
+            fail("Selected Steam relay is unavailable; select another POP or Auto");
+            return;
+        }
         if (!ensure_client_lobby_valid("Cannot start Client relay fallback")) {
             return;
         }

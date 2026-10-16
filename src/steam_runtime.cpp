@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace steam_tunnel {
@@ -55,6 +58,7 @@ SteamRuntime::SteamRuntime(const std::filesystem::path& app_id_file,
 
         SteamNetworkingUtils()->InitRelayNetworkAccess();
         lobby_join_callback_.Register(this, &SteamRuntime::on_lobby_join_requested);
+        rich_join_callback_.Register(this, &SteamRuntime::on_rich_join_requested);
     } catch (...) {
         SteamAPI_Shutdown();
         initialized_ = false;
@@ -67,6 +71,8 @@ SteamRuntime::~SteamRuntime() {
         return;
     }
     lobby_join_callback_.Unregister();
+    rich_join_callback_.Unregister();
+    SteamFriends()->ClearRichPresence();
     SteamAPI_Shutdown();
 }
 
@@ -128,6 +134,21 @@ void SteamRuntime::validate_app_id_file(const std::filesystem::path& path,
     if (value != std::to_string(expected_app_id)) {
         throw SteamRuntimeError("steam_appid.txt must contain only the expected AppID");
     }
+}
+
+void SteamRuntime::on_rich_join_requested(GameRichPresenceJoinRequested_t* event) {
+    if (!event || !lobby_join_handler_)
+        return;
+    std::string_view text{event->m_rgchConnect,
+                          strnlen_s(event->m_rgchConnect, sizeof(event->m_rgchConnect))};
+    constexpr std::string_view prefix = "+connect_lobby ";
+    if (!text.starts_with(prefix))
+        return;
+    text.remove_prefix(prefix.size());
+    std::uint64_t id{};
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), id);
+    if (error == std::errc{} && end == text.data() + text.size() && id != 0U)
+        lobby_join_handler_(id);
 }
 
 } // namespace steam_tunnel
