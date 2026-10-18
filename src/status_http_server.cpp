@@ -181,15 +181,15 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
   public:
     HttpSession(asio::ip::tcp::socket socket, StatusHttpServer::SnapshotProvider provider,
                 StatusHttpServer::KickHandler kick, StatusHttpServer::ControlHandler control,
-                std::string token, std::filesystem::path root,
+                StatusHttpServer::LogProvider logs, std::string token, std::filesystem::path root,
                 std::shared_ptr<const std::string> html, std::shared_ptr<const std::string> css,
                 std::shared_ptr<const std::string> js)
         : socket_{std::move(socket)}, timer_{socket_.get_executor()},
           request_buffer_{maximum_request_header_size + maximum_body_size},
           snapshot_provider_{std::move(provider)}, kick_handler_{std::move(kick)},
-          control_handler_{std::move(control)}, token_{std::move(token)},
-          web_root_{std::move(root)}, index_html_{std::move(html)}, styles_css_{std::move(css)},
-          app_js_{std::move(js)} {}
+          control_handler_{std::move(control)}, log_provider_{std::move(logs)},
+          token_{std::move(token)}, web_root_{std::move(root)}, index_html_{std::move(html)},
+          styles_css_{std::move(css)}, app_js_{std::move(js)} {}
 
     void start() {
         const auto self = shared_from_this();
@@ -258,6 +258,15 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
             reject(413, "request_too_large");
             return;
         }
+        if (target_ == "/api/logs" || target_.starts_with("/api/logs?")) {
+            const auto origin =
+                "http://127.0.0.1:" + std::to_string(socket_.local_endpoint().port());
+            if (token_.empty() || headers_.token != token_ ||
+                (!headers_.origin.empty() && headers_.origin != origin)) {
+                reject(403, "invalid_control_token");
+                return;
+            }
+        }
         if (method_ == "POST" && target_ == "/api/commands") {
             const auto origin =
                 "http://127.0.0.1:" + std::to_string(socket_.local_endpoint().port());
@@ -292,6 +301,47 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
         }
         if (method_ != "GET") {
             reject(405, "method_not_allowed");
+            return;
+        }
+        if (target_ == "/api/logs" || target_.starts_with("/api/logs?")) {
+            if (!log_provider_) {
+                reject(503, "log_unavailable");
+                return;
+            }
+            constexpr std::string_view prefix = "/api/logs?cursor=";
+            if (target_ != "/api/logs" && !target_.starts_with(prefix)) {
+                reject(400, "invalid_log_cursor");
+                return;
+            }
+            try {
+                std::string cursor =
+                    target_ == "/api/logs" ? std::string{} : target_.substr(prefix.size());
+                for (std::size_t position = 0; position < cursor.size(); ++position) {
+                    if (cursor[position] != '%')
+                        continue;
+                    unsigned byte{};
+                    if (position + 2 >= cursor.size())
+                        throw LogError("invalid_log_cursor");
+                    const auto [end, error] = std::from_chars(
+                        cursor.data() + position + 1, cursor.data() + position + 3, byte, 16);
+                    if (error != std::errc{} || end != cursor.data() + position + 3)
+                        throw LogError("invalid_log_cursor");
+                    cursor.replace(position, 3, 1, static_cast<char>(byte));
+                }
+                const auto chunk = log_provider_(cursor);
+                const nlohmann::json document{{"filename", chunk.filename},
+                                              {"text", chunk.text},
+                                              {"next_cursor", chunk.next_cursor},
+                                              {"reset", chunk.reset},
+                                              {"truncated", chunk.truncated}};
+                asset("application/json",
+                      document.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+            } catch (const LogError& error) {
+                reject(std::string_view{error.what()} == "invalid_log_cursor" ? 400 : 503,
+                       error.what());
+            } catch (const std::exception&) {
+                reject(503, "log_read_failed");
+            }
             return;
         }
         if (target_ == "/" || target_ == "/index.html") {
@@ -422,6 +472,7 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
     StatusHttpServer::SnapshotProvider snapshot_provider_;
     StatusHttpServer::KickHandler kick_handler_;
     StatusHttpServer::ControlHandler control_handler_;
+    StatusHttpServer::LogProvider log_provider_;
     std::string token_;
     std::filesystem::path web_root_;
     std::shared_ptr<const std::string> index_html_, styles_css_, app_js_;
@@ -432,10 +483,10 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
 
 StatusHttpServer::StatusHttpServer(asio::io_context& io_context, std::filesystem::path web_root,
                                    SnapshotProvider snapshot_provider, KickHandler kick_handler,
-                                   ControlHandler control_handler)
+                                   ControlHandler control_handler, LogProvider log_provider)
     : strand_{asio::make_strand(io_context)}, acceptor_{strand_}, web_root_{std::move(web_root)},
       snapshot_provider_{std::move(snapshot_provider)}, kick_handler_{std::move(kick_handler)},
-      control_handler_{std::move(control_handler)},
+      control_handler_{std::move(control_handler)}, log_provider_{std::move(log_provider)},
       control_token_{encode_session_nonce(generate_session_nonce())} {
     if (web_root_.empty()) {
         throw std::invalid_argument("Status HTTP server requires a web asset directory");
@@ -505,10 +556,10 @@ void StatusHttpServer::accept_next() {
             return;
         }
         if (!error) {
-            std::make_shared<HttpSession>(std::move(socket), self->snapshot_provider_,
-                                          self->kick_handler_, self->control_handler_,
-                                          self->control_token_, self->web_root_, self->index_html_,
-                                          self->styles_css_, self->app_js_)
+            std::make_shared<HttpSession>(
+                std::move(socket), self->snapshot_provider_, self->kick_handler_,
+                self->control_handler_, self->log_provider_, self->control_token_, self->web_root_,
+                self->index_html_, self->styles_css_, self->app_js_)
                 ->start();
         }
         if (error != asio::error::operation_aborted) {

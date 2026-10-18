@@ -101,6 +101,7 @@ std::string serialize_status_snapshot(const StatusSnapshot& snapshot) {
         {"operations", std::move(operations)},
         {"relays", Json::parse(snapshot.relays_json)},
         {"relay_measuring", snapshot.relay_measuring},
+        {"log_operation_busy", snapshot.log_operation_busy},
         {"ui_url", snapshot.ui_url},
         {"generated_at_unix_ms", generated_at},
     };

@@ -4,6 +4,7 @@
 #include "steam_tunnel/config.hpp"
 #include "steam_tunnel/desktop_shell.hpp"
 #include "steam_tunnel/lobby_manager.hpp"
+#include "steam_tunnel/log_actions.hpp"
 #include "steam_tunnel/logging.hpp"
 #include "steam_tunnel/runtime_paths.hpp"
 #include "steam_tunnel/session_event_logger.hpp"
@@ -173,8 +174,9 @@ class Application::Impl final {
         }
         validate_config(config_);
 
-        initialize_logging(config_.log_level);
+        log_file_ = initialize_logging(config_.log_level);
         logging_initialized_ = true;
+        log_actions_ = std::make_unique<LogActions>(log_file_);
         spdlog::info("Starting Steam P2P Tunnel {}", application_version);
         if (desktop_shell_ && !desktop_shell_->tray_available())
             spdlog::warn("Windows Explorer did not accept the tray icon; use the browser to quit");
@@ -409,7 +411,8 @@ class Application::Impl final {
             http_io_context_, web_root,
             [this] { return status_snapshot_.load(std::memory_order_acquire); },
             [this](const std::uint64_t steam_id) { return enqueue_kick_request(steam_id); },
-            [this](ControlCommand command) { return enqueue_command(std::move(command)); });
+            [this](ControlCommand command) { return enqueue_command(std::move(command)); },
+            [file = log_file_](std::string_view cursor) { return file->read(cursor); });
         std::uint16_t selected_port{};
         try {
             selected_port = status_http_server_->start(config_.web_ui_port);
@@ -474,6 +477,7 @@ class Application::Impl final {
         snapshot.config = saved_config_;
         snapshot.config_revision = config_revision_;
         snapshot.operations = command_results_;
+        snapshot.log_operation_busy = log_actions_ && log_actions_->busy();
         snapshot.busy = snapshot.busy || !active_command_.empty();
         if (status_http_server_)
             snapshot.ui_url =
@@ -519,7 +523,8 @@ class Application::Impl final {
         auto server = std::make_shared<StatusHttpServer>(
             http_io_context_, paths.status_web_root, [this] { return status_snapshot_.load(); },
             [this](std::uint64_t id) { return enqueue_kick_request(id); },
-            [this](ControlCommand c) { return enqueue_command(std::move(c)); });
+            [this](ControlCommand c) { return enqueue_command(std::move(c)); },
+            [file = log_file_](std::string_view cursor) { return file->read(cursor); });
         static_cast<void>(server->start(next.web_ui_port));
         return server;
     }
@@ -549,6 +554,15 @@ class Application::Impl final {
     }
 
     void drain_commands() {
+        if (log_actions_) {
+            for (auto& completed : log_actions_->take_results()) {
+                for (auto& result : command_results_)
+                    if (result.id == completed.id) {
+                        result = std::move(completed);
+                        break;
+                    }
+            }
+        }
         std::vector<ControlCommand> commands;
         {
             std::scoped_lock lock{command_mutex_};
@@ -558,19 +572,37 @@ class Application::Impl final {
             if (std::ranges::any_of(command_results_,
                                     [&](const auto& r) { return r.id == command.id; }))
                 continue;
+            if (command.action == ControlAction::copy_logs ||
+                command.action == ControlAction::save_logs) {
+                ControlResult result{command.id};
+                try {
+                    if (!log_actions_ ||
+                        !log_actions_->submit(command.action, command.id, saved_config_.language)) {
+                        result.state = "failed";
+                        result.error_code = "log_operation_busy";
+                    }
+                } catch (const std::exception& error) {
+                    result.state = "failed";
+                    result.error_code = "log_operation_failed";
+                    result.detail = error.what();
+                }
+                command_results_.push_back(std::move(result));
+                trim_command_results();
+                continue;
+            }
             const bool cancelling = command.action == ControlAction::cancel ||
                                     command.action == ControlAction::leave ||
                                     command.action == ControlAction::shutdown;
             if (!active_command_.empty() && !cancelling) {
                 command_results_.push_back({command.id, "failed", "busy", {}});
+                trim_command_results();
                 continue;
             }
             if (cancelling)
                 complete_command("cancelled");
             command_results_.push_back({command.id});
             active_command_ = command.id;
-            if (command_results_.size() > 64U)
-                command_results_.erase(command_results_.begin());
+            trim_command_results();
             try {
                 if (command.config && command.revision != config_revision_) {
                     complete_command("settings_conflict");
@@ -1745,6 +1777,16 @@ class Application::Impl final {
         stop_requested_ = true;
     }
 
+    void trim_command_results() {
+        while (command_results_.size() > 64U) {
+            const auto completed = std::ranges::find_if(
+                command_results_, [](const auto& result) { return result.state != "running"; });
+            if (completed == command_results_.end())
+                break;
+            command_results_.erase(completed);
+        }
+    }
+
     void shutdown() noexcept {
         if (shutdown_started_) {
             return;
@@ -1760,6 +1802,8 @@ class Application::Impl final {
         http_io_context_.stop();
         if (http_thread_.joinable())
             http_thread_.join();
+        if (log_actions_)
+            log_actions_->shutdown();
         client_delivery_.store({});
         if (client_listeners_)
             client_listeners_->stop();
@@ -1790,6 +1834,8 @@ class Application::Impl final {
         if (logging_initialized_) {
             spdlog::info("Steam P2P Tunnel stopped");
             shutdown_logging();
+            log_actions_.reset();
+            log_file_.reset();
             logging_initialized_ = false;
         }
     }
@@ -1797,6 +1843,8 @@ class Application::Impl final {
     bool run_called_{};
     bool shutdown_started_{};
     bool logging_initialized_{};
+    std::shared_ptr<LogFile> log_file_;
+    std::unique_ptr<LogActions> log_actions_;
     CliOptions options_;
     Command role_{Command::gui};
     bool gui_mode_{};

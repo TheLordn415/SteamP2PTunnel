@@ -1,4 +1,10 @@
+#include "steam_tunnel/log_actions.hpp"
+#include "steam_tunnel/runtime_paths.hpp"
 #include "steam_tunnel/status_http_server.hpp"
+
+#include <Windows.h>
+#include <spdlog/logger.h>
+#include <spdlog/spdlog.h>
 
 #include <asio/io_context.hpp>
 
@@ -13,9 +19,29 @@
 
 // This standalone fixture exercises browser flows without contacting Steam or opening a tunnel.
 int main(int argc, char* argv[]) {
-    if (argc != 2)
+    if (argc != 1 && argc != 2)
         return 2;
+    const auto web_root = argc == 2 ? std::filesystem::path{argv[1]}
+                                    : steam_tunnel::resolve_runtime_paths().status_web_root;
     asio::io_context io;
+    const auto log_path =
+        std::filesystem::temp_directory_path() /
+        ("steam-tunnel-ui-fixture-" + std::to_string(GetCurrentProcessId()) + ".log");
+    struct CleanupLog {
+        std::filesystem::path path;
+        ~CleanupLog() {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+    } cleanup_log{log_path};
+    auto log_file = std::make_shared<steam_tunnel::LogFile>(log_path);
+    steam_tunnel::LogActions log_actions{log_file};
+    spdlog::set_default_logger(
+        std::make_shared<spdlog::logger>("UI fixture (simulated)", log_file->sink()));
+    spdlog::set_level(spdlog::level::trace);
+    spdlog::logger logger{"UI fixture (simulated)", log_file->sink()};
+    logger.info(
+        "Simulated fixture started. Steam connections are not real. Україна / Россия / English.");
     auto current = std::make_shared<steam_tunnel::StatusSnapshot>();
     current->application_version = "UI fixture";
     current->mode = "idle";
@@ -28,19 +54,35 @@ int main(int argc, char* argv[]) {
     std::mutex mutex;
     std::vector<steam_tunnel::ControlCommand> pending;
     auto server = std::make_shared<steam_tunnel::StatusHttpServer>(
-        io, argv[1], [&] { return published.load(); },
+        io, web_root, [&] { return published.load(); },
         steam_tunnel::StatusHttpServer::KickHandler{},
         [&](steam_tunnel::ControlCommand command) {
             std::scoped_lock lock{mutex};
             pending.push_back(std::move(command));
             return true;
-        });
+        },
+        [log_file](std::string_view cursor) { return log_file->read(cursor); });
     const auto port = server->start(49363);
     current->ui_url = "http://127.0.0.1:" + std::to_string(port) + "/";
     std::cout << current->ui_url << std::endl;
     std::jthread thread{[&] { io.run(); }};
     bool stop{};
+    auto next_log = std::chrono::steady_clock::now();
     while (!stop) {
+        if (std::chrono::steady_clock::now() >= next_log) {
+            logger.info("UI fixture (simulated): live log update");
+            next_log = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        }
+        auto updated = std::make_shared<steam_tunnel::StatusSnapshot>(*current);
+        for (auto& completed : log_actions.take_results())
+            for (auto& result : updated->operations)
+                if (result.id == completed.id) {
+                    result = std::move(completed);
+                    break;
+                }
+        updated->log_operation_busy = log_actions.busy();
+        current = std::move(updated);
+        published.store(current);
         std::vector<steam_tunnel::ControlCommand> commands;
         {
             std::scoped_lock lock{mutex};
@@ -62,8 +104,16 @@ int main(int argc, char* argv[]) {
                     ++next->config_revision;
                 }
                 using steam_tunnel::ControlAction;
-                if (command.action == ControlAction::host ||
-                    command.action == ControlAction::join) {
+                if (command.action == ControlAction::copy_logs ||
+                    command.action == ControlAction::save_logs) {
+                    if (log_actions.submit(command.action, command.id, next->config.language))
+                        result.state = "running";
+                    else {
+                        result.state = "failed";
+                        result.error_code = "log_operation_busy";
+                    }
+                } else if (command.action == ControlAction::host ||
+                           command.action == ControlAction::join) {
                     const bool host = command.action == ControlAction::host;
                     next->mode = host ? "host" : "client";
                     next->phase = "lobby";
@@ -123,4 +173,6 @@ int main(int argc, char* argv[]) {
     std::this_thread::sleep_for(std::chrono::milliseconds{250});
     server->stop();
     io.stop();
+    log_actions.shutdown();
+    spdlog::shutdown();
 }

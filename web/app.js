@@ -1,6 +1,103 @@
 "use strict";
 
 const texts = {
+  logs: ["Logs", "Журнал", "Журнал"],
+  logsPause: ["Pause", "Пауза", "Пауза"],
+  logsResume: ["Resume", "Продолжить", "Продовжити"],
+  logsLatest: ["Jump to latest", "К новым записям", "До нових записів"],
+  logsCopy: ["Copy all", "Скопировать всё", "Скопіювати все"],
+  logsSave: ["Save as…", "Сохранить как…", "Зберегти як…"],
+  logsLive: [
+    "Live · updates every 0.5 s",
+    "Обновляется · каждые 0,5 с",
+    "Наживо · оновлення кожні 0,5 с",
+  ],
+  logsPaused: [
+    "Updates paused",
+    "Обновление приостановлено",
+    "Оновлення призупинено",
+  ],
+  logsReading: [
+    "Reading older records",
+    "Просмотр предыдущих записей",
+    "Перегляд попередніх записів",
+  ],
+  logsLoading: ["Reading logs…", "Чтение журнала…", "Читання журналу…"],
+  logsEmpty: [
+    "No records yet at the selected log level.",
+    "На выбранном уровне логирования записей пока нет.",
+    "На вибраному рівні журналювання записів поки немає.",
+  ],
+  logsScope: [
+    "Includes previous runs in the active file. Copy and save use the full file.",
+    "Включает предыдущие запуски в активном файле. Копирование и сохранение — весь файл.",
+    "Включає попередні запуски в активному файлі. Копіювання та збереження — увесь файл.",
+  ],
+  logsTruncated: [
+    "Only recent records are shown (up to 1 MiB). Copy and save include the whole file.",
+    "Показаны последние записи (до 1 МиБ). Копирование и сохранение включают весь файл.",
+    "Показано останні записи (до 1 МіБ). Копіювання та збереження включають увесь файл.",
+  ],
+  logsWorking: [
+    "Log operation in progress…",
+    "Выполняется операция с журналом…",
+    "Виконується операція з журналом…",
+  ],
+  logsCopied: [
+    "Full log copied",
+    "Весь журнал скопирован",
+    "Увесь журнал скопійовано",
+  ],
+  logsSaved: [
+    "Log file saved",
+    "Файл журнала сохранён",
+    "Файл журналу збережено",
+  ],
+  log_unavailable: [
+    "The active log file is unavailable. Check the file and its permissions.",
+    "Активный файл журнала недоступен. Проверьте файл и права доступа.",
+    "Активний файл журналу недоступний. Перевірте файл і права доступу.",
+  ],
+  log_read_failed: [
+    "Cannot read the log. Retry by reopening the journal.",
+    "Не удалось прочитать журнал. Закройте и откройте его снова.",
+    "Не вдалося прочитати журнал. Закрийте й відкрийте його знову.",
+  ],
+  log_write_failed: [
+    "Cannot save the log. Check available space and folder permissions.",
+    "Не удалось сохранить журнал. Проверьте свободное место и доступ к папке.",
+    "Не вдалося зберегти журнал. Перевірте вільне місце й доступ до папки.",
+  ],
+  log_copy_failed: [
+    "Cannot copy the full log. Close apps using the clipboard or save it as a file.",
+    "Не удалось скопировать весь журнал. Закройте приложения, использующие буфер обмена, или сохраните файл.",
+    "Не вдалося скопіювати весь журнал. Закрийте програми, що використовують буфер обміну, або збережіть файл.",
+  ],
+  log_source_destination: [
+    "Choose another file: the active log cannot be replaced.",
+    "Выберите другой файл: нельзя заменять активный журнал.",
+    "Виберіть інший файл: не можна замінювати активний журнал.",
+  ],
+  log_dialog_failed: [
+    "Cannot open the Windows save dialog. Try again.",
+    "Не удалось открыть диалог сохранения Windows. Повторите попытку.",
+    "Не вдалося відкрити діалог збереження Windows. Спробуйте знову.",
+  ],
+  log_operation_busy: [
+    "Another log operation is already running. Finish it first.",
+    "Другая операция с журналом уже выполняется. Сначала завершите её.",
+    "Інша операція з журналом уже виконується. Спочатку завершіть її.",
+  ],
+  log_operation_failed: [
+    "The log operation failed. Please try again.",
+    "Не удалось выполнить операцию с журналом. Повторите попытку.",
+    "Не вдалося виконати операцію з журналом. Спробуйте знову.",
+  ],
+  invalid_log_cursor: [
+    "The log position changed. Reopen the journal.",
+    "Позиция журнала изменилась. Откройте журнал заново.",
+    "Позиція журналу змінилася. Відкрийте журнал знову.",
+  ],
   settings: ["Settings", "Настройки", "Налаштування"],
   chooseTitle: ["Choose your role", "Выберите режим", "Виберіть режим"],
   chooseHint: [
@@ -530,10 +627,27 @@ let draft = null,
   toastTimer;
 const pending = new Map(),
   rows = new Map();
+let logCursor = "",
+  logPaused = false,
+  logFollow = true,
+  logTruncated = false,
+  logFilename = "",
+  logReadError = "",
+  logActionNotice = "",
+  logActionError = "",
+  nativeLogBusy = false,
+  logTimer,
+  logController,
+  logSequence = 0,
+  logBytes = 0;
+const logSegments = [],
+  logEncoder = new TextEncoder();
 
 function localize() {
   document.documentElement.lang = language;
   $("open-settings").setAttribute("aria-label", t("settings"));
+  $("open-logs").setAttribute("aria-label", t("logs"));
+  $("logs-viewport").setAttribute("aria-label", t("logs"));
   document.querySelectorAll("[data-i18n]").forEach((node) => {
     node.textContent = t(node.dataset.i18n);
   });
@@ -564,6 +678,7 @@ function localize() {
     option.textContent = t(option.value === "1024" ? "unitKiB" : "unitMiB");
   });
   if (data) render(data);
+  updateLogState();
 }
 function setView(next) {
   view = next;
@@ -613,21 +728,33 @@ async function fetchJSON(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     cache: "no-store",
-    signal: AbortSignal.timeout(6000),
+    signal: options.signal || AbortSignal.timeout(6000),
   });
   const result = await response.json();
   if (!response.ok)
     throw { code: result.error || "operation_failed", detail: result.detail };
   return result;
 }
-async function command(action, extra = {}) {
+function acceptBootstrap(boot) {
+  if (token && token !== boot.control_token) {
+    for (const waiter of pending.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject({ code: "invalid_control_token" });
+    }
+    pending.clear();
+  }
+  token = boot.control_token;
+  render(boot);
+}
+async function command(action, extra = {}, timeoutMs = 120000) {
   const id = crypto.randomUUID();
   let timer;
   const completion = new Promise((resolve, reject) => {
-    timer = setTimeout(() => {
-      pending.delete(id);
-      reject({ code: "requestTimeout" });
-    }, 120000);
+    if (timeoutMs)
+      timer = setTimeout(() => {
+        pending.delete(id);
+        reject({ code: "requestTimeout" });
+      }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
   });
   // The result can arrive before the POST completes.
@@ -648,8 +775,7 @@ async function command(action, extra = {}) {
     pending.delete(id);
     if (error.code === "invalid_control_token") {
       const boot = await fetchJSON("/api/bootstrap");
-      token = boot.control_token;
-      render(boot);
+      acceptBootstrap(boot);
     }
     throw error;
   }
@@ -660,7 +786,8 @@ function settleOperations(snapshot) {
     if (!waiter || operation.state === "running") continue;
     clearTimeout(waiter.timer);
     pending.delete(operation.id);
-    if (operation.state === "succeeded") waiter.resolve(operation);
+    if (["succeeded", "cancelled"].includes(operation.state))
+      waiter.resolve(operation);
     else
       waiter.reject({ code: operation.error_code, detail: operation.detail });
   }
@@ -683,6 +810,7 @@ async function refresh() {
     $("health-dot").classList.add("unavailable");
   } finally {
     refreshing = false;
+    updateLogState();
   }
 }
 async function poll() {
@@ -845,6 +973,7 @@ function render(snapshot) {
   document.querySelector('[data-copy="endpoint"]').disabled =
     !host && !snapshot.application.local_port;
   renderPlayers(snapshot);
+  updateLogState();
   if ($("settings-dialog").open) {
     updateRelays();
     updateSettingsState();
@@ -856,6 +985,7 @@ function render(snapshot) {
     invite !== seenInvite &&
     !snapshot.application.busy &&
     !$("settings-dialog").open &&
+    !$("logs-dialog").open &&
     !$("confirm-dialog").open
   ) {
     seenInvite = invite;
@@ -1273,13 +1403,196 @@ $("players").onclick = async (event) => {
   }
 };
 
+function updateLogState() {
+  const busy = nativeLogBusy || data?.log_operation_busy;
+  $("logs-status").textContent = t(
+    !connectedUI
+      ? "offline"
+      : busy
+        ? "logsWorking"
+        : logPaused
+          ? "logsPaused"
+          : !logFollow
+            ? "logsReading"
+            : "logsLive",
+  );
+  $("logs-status").dataset.paused = String(logPaused || !connectedUI || busy);
+  $("logs-pause-label").textContent = t(logPaused ? "logsResume" : "logsPause");
+  $("logs-pause").setAttribute("aria-pressed", String(logPaused));
+  $("logs-filename").textContent = logFilename;
+  $("logs-empty").hidden = logBytes > 0;
+  $("logs-empty").textContent = t(logFilename ? "logsEmpty" : "logsLoading");
+  $("logs-truncated").hidden = !logTruncated;
+  const error = logActionError || logReadError;
+  $("logs-error").hidden = !error;
+  $("logs-error").textContent = error ? t(error) : "";
+  $("logs-action-status").hidden = !logActionNotice;
+  $("logs-action-status").textContent = logActionNotice
+    ? t(logActionNotice)
+    : "";
+  for (const id of ["logs-copy", "logs-save"])
+    $(id).disabled = !!busy || !connectedUI || !logFilename || !!logReadError;
+}
+function stopLogPolling() {
+  clearTimeout(logTimer);
+  logSequence++;
+  logController?.abort();
+  logController = null;
+}
+function appendLogChunk(chunk) {
+  const viewport = $("logs-viewport");
+  if (chunk.reset) {
+    $("logs-text").replaceChildren();
+    logSegments.length = 0;
+    logBytes = 0;
+    logTruncated = false;
+  }
+  if (chunk.text) {
+    const node = document.createTextNode(chunk.text);
+    const bytes = logEncoder.encode(chunk.text).length;
+    $("logs-text").append(node);
+    logSegments.push({ node, bytes });
+    logBytes += bytes;
+  }
+  while (logBytes > 1048576 && logSegments.length) {
+    const { node, bytes } = logSegments.shift();
+    const height = viewport.scrollHeight,
+      top = viewport.scrollTop;
+    node.remove();
+    logBytes -= bytes;
+    if (!logFollow)
+      viewport.scrollTop = Math.max(0, top - (height - viewport.scrollHeight));
+    logTruncated = true;
+  }
+  logTruncated ||= chunk.truncated;
+  logCursor = chunk.next_cursor;
+  logFilename = chunk.filename;
+  if (logFollow) viewport.scrollTop = viewport.scrollHeight;
+}
+async function pollLogs() {
+  if (!$("logs-dialog").open || logPaused || document.hidden || logController)
+    return;
+  const sequence = ++logSequence;
+  const controller = new AbortController();
+  logController = controller;
+  try {
+    const chunk = await fetchJSON(
+      logCursor
+        ? `/api/logs?cursor=${encodeURIComponent(logCursor)}`
+        : "/api/logs",
+      {
+        headers: { "X-Steam-Tunnel-Token": token },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+      },
+    );
+    if (sequence !== logSequence || logPaused || !$("logs-dialog").open) return;
+    appendLogChunk(chunk);
+    logReadError = "";
+  } catch (error) {
+    if (sequence !== logSequence || controller.signal.aborted) return;
+    if (error.code === "invalid_control_token") {
+      try {
+        const boot = await fetchJSON("/api/bootstrap");
+        acceptBootstrap(boot);
+      } catch (_) {
+        logReadError = "offline";
+      }
+    } else logReadError = texts[error.code] ? error.code : "log_read_failed";
+  } finally {
+    if (sequence === logSequence) {
+      logController = null;
+      updateLogState();
+      if ($("logs-dialog").open && !logPaused && !document.hidden)
+        logTimer = setTimeout(pollLogs, 500);
+    }
+  }
+}
+$("open-logs").onclick = () => {
+  if (!data) return;
+  stopLogPolling();
+  logCursor = "";
+  logPaused = false;
+  logFollow = true;
+  logReadError = logActionError = "";
+  $("logs-dialog").showModal();
+  updateLogState();
+  pollLogs();
+};
+$("close-logs").onclick = () => $("logs-dialog").close();
+$("logs-dialog").addEventListener("close", () => {
+  stopLogPolling();
+  $("open-logs").focus();
+});
+$("logs-pause").onclick = () => {
+  logPaused = !logPaused;
+  stopLogPolling();
+  if (!logPaused) {
+    logCursor = "";
+    logFollow = true;
+    pollLogs();
+  }
+  updateLogState();
+};
+$("logs-latest").onclick = () => {
+  stopLogPolling();
+  logPaused = false;
+  logFollow = true;
+  logCursor = "";
+  $("logs-viewport").scrollTop = $("logs-viewport").scrollHeight;
+  updateLogState();
+  pollLogs();
+};
+$("logs-viewport").addEventListener("scroll", () => {
+  const viewport = $("logs-viewport");
+  logFollow =
+    viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24;
+  updateLogState();
+});
+document.addEventListener("selectionchange", () => {
+  const selection = document.getSelection();
+  if (
+    $("logs-dialog").open &&
+    selection &&
+    !selection.isCollapsed &&
+    $("logs-text").contains(selection.anchorNode)
+  ) {
+    logPaused = true;
+    stopLogPolling();
+    updateLogState();
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  stopLogPolling();
+  if (!document.hidden) pollLogs();
+});
+async function runLogAction(action) {
+  nativeLogBusy = true;
+  logActionNotice = "";
+  logActionError = "";
+  updateLogState();
+  try {
+    const operation = await command(action, {}, 0);
+    if (operation.state !== "cancelled") {
+      logActionNotice = action === "copy_logs" ? "logsCopied" : "logsSaved";
+      if (!$("logs-dialog").open) notify(t(logActionNotice));
+    }
+  } catch (error) {
+    logActionError = texts[error.code] ? error.code : "log_operation_failed";
+    if (!$("logs-dialog").open) notify(t(logActionError));
+  } finally {
+    nativeLogBusy = false;
+    updateLogState();
+  }
+}
+$("logs-copy").onclick = () => runLogAction("copy_logs");
+$("logs-save").onclick = () => runLogAction("save_logs");
+
 localize();
 (async () => {
   try {
     const boot = await fetchJSON("/api/bootstrap");
-    token = boot.control_token;
     connectedUI = true;
-    render(boot);
+    acceptBootstrap(boot);
     populateSetup();
   } catch (error) {
     showError(error);

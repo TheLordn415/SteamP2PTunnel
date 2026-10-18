@@ -58,6 +58,16 @@
             </button>
           </div>
         </div>
+        <button
+          id="open-logs"
+          class="quiet settings-trigger"
+          aria-haspopup="dialog"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" />
+          </svg>
+          <span data-i18n="logs">Logs</span>
+        </button>
         <button id="open-settings" class="quiet settings-trigger">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 7h16M4 17h16M8 4v6M16 14v6" /></svg
@@ -653,6 +663,72 @@
           </button>
         </div>
       </form>
+    </dialog>
+    <dialog
+      id="logs-dialog"
+      aria-labelledby="logs-title"
+      aria-describedby="logs-scope"
+    >
+      <div class="logs-layout">
+        <div class="dialog-heading">
+          <div>
+            <h2 id="logs-title" data-i18n="logs">Logs</h2>
+            <p id="logs-filename" class="numeric"></p>
+          </div>
+          <button id="close-logs" class="quiet close-button" data-i18n="close">
+            Close
+          </button>
+        </div>
+        <div class="logs-toolbar">
+          <span id="logs-status" class="logs-status" role="status"></span>
+          <div class="logs-navigation">
+            <button id="logs-pause" class="secondary" aria-pressed="false">
+              <span id="logs-pause-label" data-i18n="logsPause">Pause</span>
+            </button>
+            <button id="logs-latest" class="quiet" data-i18n="logsLatest">
+              Jump to latest
+            </button>
+          </div>
+        </div>
+        <div
+          id="logs-viewport"
+          class="logs-viewport"
+          tabindex="0"
+          role="region"
+          aria-label="Logs"
+        >
+          <pre id="logs-text" aria-live="off"></pre>
+          <p id="logs-empty" class="muted" data-i18n="logsLoading">
+            Reading logs…
+          </p>
+        </div>
+        <div class="logs-notices">
+          <p id="logs-truncated" class="muted" data-i18n="logsTruncated" hidden>
+            Only recent records are shown. Copy and save include the whole file.
+          </p>
+          <p id="logs-error" class="form-error" role="status" hidden></p>
+          <p
+            id="logs-action-status"
+            class="logs-success"
+            role="status"
+            hidden
+          ></p>
+        </div>
+        <div class="dialog-footer logs-footer">
+          <p id="logs-scope" class="muted" data-i18n="logsScope">
+            Includes previous runs in the active file. Copy and save use the
+            full file.
+          </p>
+          <div class="logs-actions">
+            <button id="logs-copy" class="secondary" data-i18n="logsCopy">
+              Copy all
+            </button>
+            <button id="logs-save" class="primary" data-i18n="logsSave">
+              Save as…
+            </button>
+          </div>
+        </div>
+      </div>
     </dialog>
     <dialog id="confirm-dialog" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>

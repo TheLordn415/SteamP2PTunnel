@@ -666,6 +666,129 @@ dialog {
 dialog::backdrop {
   background: #080e16b8;
 }
+#logs-dialog {
+  width: 1100px;
+  max-height: calc(100dvh - 32px);
+}
+.logs-layout {
+  display: flex;
+  flex-direction: column;
+  height: min(800px, calc(100dvh - 40px));
+  min-height: 0;
+}
+.logs-layout .dialog-heading {
+  flex: 0 0 auto;
+  padding-bottom: 16px;
+}
+.logs-layout .dialog-heading > div {
+  min-width: 0;
+}
+#logs-filename {
+  overflow-wrap: anywhere;
+}
+.logs-toolbar,
+.logs-navigation,
+.logs-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.logs-toolbar {
+  justify-content: space-between;
+  padding: 0 30px 16px;
+  flex-wrap: wrap;
+}
+.logs-status {
+  font-size: 13px;
+  color: var(--green);
+}
+.logs-success {
+  color: var(--green);
+}
+.logs-status[data-paused="true"] {
+  color: var(--muted);
+}
+.logs-viewport {
+  flex: 1 1 auto;
+  min-height: 120px;
+  min-width: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  background: #111c28;
+  margin: 0 20px;
+  padding: 18px 20px;
+  border-radius: 5px;
+  outline-offset: -3px;
+}
+#logs-text {
+  font:
+    13px/1.65 Consolas,
+    monospace;
+  white-space: pre;
+  margin: 0;
+  tab-size: 4;
+}
+#logs-empty {
+  font-size: 14px;
+  margin: 0;
+}
+.logs-notices {
+  flex: 0 0 auto;
+  padding: 0 30px;
+}
+.logs-notices p {
+  font-size: 13px;
+  margin: 12px 0 0;
+}
+.logs-footer {
+  flex: 0 0 auto;
+  margin-top: 16px;
+  gap: 20px;
+}
+.logs-footer #logs-scope {
+  max-width: 54ch;
+  font-size: 13px;
+  margin: 0;
+}
+.logs-actions {
+  flex: 0 0 auto;
+}
+@media (max-width: 600px) {
+  #logs-dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  .logs-layout {
+    height: calc(100dvh - 24px);
+  }
+  .logs-layout .dialog-heading {
+    padding: 20px 18px 16px;
+  }
+  .logs-toolbar {
+    padding: 0 18px 14px;
+    gap: 10px;
+  }
+  .logs-navigation {
+    gap: 4px;
+  }
+  .logs-viewport {
+    margin: 0 8px;
+    padding: 14px 12px;
+  }
+  .logs-notices {
+    padding: 0 18px;
+  }
+  .logs-layout .logs-footer {
+    padding: 16px 18px;
+    align-items: stretch;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .logs-actions > button {
+    flex: 1;
+  }
+}
 #settings-dialog {
   width: 740px;
   max-height: calc(100dvh - 40px);

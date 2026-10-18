@@ -1,7 +1,7 @@
 #include "steam_tunnel/logging.hpp"
+#include "steam_tunnel/log_file.hpp"
 
 #include <spdlog/logger.h>
-#include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
@@ -55,7 +55,8 @@ std::string current_date() {
 
 } // namespace
 
-void initialize_logging(const std::string_view level, const std::filesystem::path& log_directory) {
+std::shared_ptr<LogFile> initialize_logging(const std::string_view level,
+                                            const std::filesystem::path& log_directory) {
     std::error_code error;
     std::filesystem::create_directories(log_directory, error);
     if (error) {
@@ -66,13 +67,15 @@ void initialize_logging(const std::string_view level, const std::filesystem::pat
         log_directory / ("steam-tunnel-" + current_date() + ".log");
     std::vector<spdlog::sink_ptr> sinks;
     sinks.push_back(std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
-    sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_path.string(), false));
+    auto file = std::make_shared<LogFile>(log_path);
+    sinks.push_back(file->sink());
 
     auto logger = std::make_shared<spdlog::logger>("steam-tunnel", sinks.begin(), sinks.end());
     logger->set_level(parse_level(level));
     logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%t] [%^%l%$] %v");
     logger->flush_on(spdlog::level::warn);
     spdlog::set_default_logger(std::move(logger));
+    return file;
 }
 
 void shutdown_logging() noexcept { spdlog::shutdown(); }

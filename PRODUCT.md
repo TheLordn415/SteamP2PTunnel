@@ -17,6 +17,7 @@ Friends arranging a game session should create or join a lobby without a termina
 - Automatic Steam routing or a manually selected local relay POP; no silent fallback from manual routing.
 - English, Russian, and Ukrainian, initially chosen from browser preferences, with named flag icons.
 - Closing the browser preserves forwarding. The tray reopens the interface and exits the program.
+- The supplied logo identifies the browser, executable, and tray. A localized Logs modal reads the active file live; full-file copying and native Save As run independently of the tunnel.
 - Dark Steam-inspired colors; familiar controls, readable diagnostics, restrained purposeful motion.
 
 ## Boundaries

@@ -76,6 +76,7 @@ struct StatusSnapshot {
     std::vector<ControlResult> operations;
     std::string relays_json{"[]"};
     bool relay_measuring{};
+    bool log_operation_busy{};
     std::string ui_url;
     std::string target_address;
 };

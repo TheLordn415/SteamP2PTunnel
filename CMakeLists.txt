@@ -33,6 +33,9 @@ add_library(steam_tunnel_core STATIC
     src/config.cpp
     src/control.cpp
     src/desktop_shell.cpp
+    src/log_file.cpp
+    src/log_actions.cpp
+    src/logging.cpp
     src/repeated_event_throttle.cpp
     src/runtime_paths.cpp
     src/session_event_logger.cpp
@@ -60,6 +63,8 @@ target_link_libraries(steam_tunnel_core
         bcrypt
         nlohmann_json::nlohmann_json
         shell32
+        ole32
+        uuid
         spdlog::spdlog
 )
 target_compile_definitions(steam_tunnel_core
@@ -110,7 +115,6 @@ endif()
 add_executable(steam-tunnel WIN32
     resources/windows/application.rc
     src/application.cpp
-    src/logging.cpp
     src/main.cpp
 )
 target_include_directories(steam-tunnel PRIVATE resources/windows)
@@ -185,6 +189,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/control_tests.cpp
         tests/desktop_shell_tests.cpp
         tests/lobby_metadata_tests.cpp
+        tests/log_file_tests.cpp
         tests/repeated_event_throttle_tests.cpp
         tests/runtime_paths_tests.cpp
         tests/session_event_logger_tests.cpp

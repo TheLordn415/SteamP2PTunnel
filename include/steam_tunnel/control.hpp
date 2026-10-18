@@ -21,7 +21,9 @@ enum class ControlAction {
     relays,
     shutdown,
     decline_invite,
-    kick
+    kick,
+    copy_logs,
+    save_logs
 };
 
 /** @brief Owned, validated command crossing from HTTP to the Steam thread. */

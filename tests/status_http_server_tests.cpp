@@ -83,6 +83,70 @@ std::string request(const std::uint16_t port, const std::string& target,
 
 } // namespace
 
+TEST_CASE(
+    "Live logs require authentication and only expose the active file in bounded increments") {
+    asio::io_context io;
+    TemporaryWebRoot root;
+    const auto source = root.path() / "active.log";
+    auto file = std::make_shared<steam_tunnel::LogFile>(source);
+    auto snapshot = std::make_shared<steam_tunnel::StatusSnapshot>();
+    auto server = std::make_shared<steam_tunnel::StatusHttpServer>(
+        io, root.path(), [snapshot] { return snapshot; },
+        steam_tunnel::StatusHttpServer::KickHandler{},
+        steam_tunnel::StatusHttpServer::ControlHandler{},
+        [file](auto cursor) { return file->read(cursor); });
+    const auto port = server->start(0);
+    std::jthread thread{[&] { io.run(); }};
+    struct Cleanup {
+        std::shared_ptr<steam_tunnel::StatusHttpServer> server;
+        asio::io_context& io;
+        ~Cleanup() {
+            server->stop();
+            io.stop();
+        }
+    } cleanup{server, io};
+    const auto boot = request(port, "/api/bootstrap");
+    const auto token = nlohmann::json::parse(boot.substr(boot.find("\r\n\r\n") + 4))
+                           .at("control_token")
+                           .get<std::string>();
+    const auto auth = "X-Steam-Tunnel-Token: " + token + "\r\n";
+    REQUIRE(request(port, "/api/logs").starts_with("HTTP/1.1 403"));
+    REQUIRE(request(port, "/api/logs", "GET", "X-Steam-Tunnel-Token: wrong\r\n")
+                .starts_with("HTTP/1.1 403"));
+    REQUIRE(request(port, "/api/logs", "GET", auth + "Host: attacker.example\r\n")
+                .starts_with("HTTP/1.1 403"));
+    REQUIRE(request(port, "/api/logs", "GET", auth + "Origin: https://other.example\r\n")
+                .starts_with("HTTP/1.1 403"));
+    REQUIRE(request(port, "/api/logs?path=config.json", "GET", auth).starts_with("HTTP/1.1 400"));
+    REQUIRE(request(port, "/api/logs?cursor=../x", "GET", auth).starts_with("HTTP/1.1 400"));
+    const std::string content = "<script>window.injected=true</script> Україна 😀\n";
+    {
+        std::ofstream output{source, std::ios::binary | std::ios::app};
+        output << content;
+    }
+    const auto response = request(port, "/api/logs", "GET", auth);
+    REQUIRE(response.starts_with("HTTP/1.1 200"));
+    const auto result = nlohmann::json::parse(response.substr(response.find("\r\n\r\n") + 4));
+    REQUIRE(result.at("text") == content);
+    REQUIRE(result.at("filename") == "active.log");
+    const auto cursor = result.at("next_cursor").get<std::string>();
+    const auto next = request(port, "/api/logs?cursor=" + cursor, "GET", auth);
+    REQUIRE(nlohmann::json::parse(next.substr(next.find("\r\n\r\n") + 4)).at("text") == "");
+    auto encoded_cursor = cursor;
+    encoded_cursor.replace(encoded_cursor.find(':'), 1, "%3A");
+    const auto encoded =
+        request(port, "/api/logs?cursor=" + encoded_cursor, "GET",
+                auth + "Origin: http://127.0.0.1:" + std::to_string(port) + "\r\n");
+    REQUIRE(encoded.starts_with("HTTP/1.1 200"));
+    REQUIRE(nlohmann::json::parse(encoded.substr(encoded.find("\r\n\r\n") + 4)).at("text") == "");
+    REQUIRE(request(port, "/api/logs?cursor=%3", "GET", auth).starts_with("HTTP/1.1 400"));
+    REQUIRE(request(port, "/api/logs?cursor=%GG", "GET", auth).starts_with("HTTP/1.1 400"));
+    REQUIRE(steam_tunnel::parse_control_command(R"({"id":"copy","action":"copy_logs"})").action ==
+            steam_tunnel::ControlAction::copy_logs);
+    REQUIRE(steam_tunnel::parse_control_command(R"({"id":"save","action":"save_logs"})").action ==
+            steam_tunnel::ControlAction::save_logs);
+}
+
 TEST_CASE("JSON controls require an origin and token and read fragmented bodies") {
     asio::io_context io;
     TemporaryWebRoot root;

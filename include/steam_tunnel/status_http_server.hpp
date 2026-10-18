@@ -1,5 +1,6 @@
 #pragma once
 
+#include "steam_tunnel/log_file.hpp"
 #include "steam_tunnel/status_snapshot.hpp"
 
 #include <asio/io_context.hpp>
@@ -28,6 +29,7 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
     using SnapshotProvider = std::function<std::shared_ptr<const StatusSnapshot>()>;
     using KickHandler = std::function<bool(std::uint64_t)>;
     using ControlHandler = std::function<bool(ControlCommand)>;
+    using LogProvider = std::function<LogChunk(std::string_view)>;
 
     /**
      * @brief Constructs an inactive loopback server.
@@ -38,7 +40,7 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
      */
     StatusHttpServer(asio::io_context& io_context, std::filesystem::path web_root,
                      SnapshotProvider snapshot_provider, KickHandler kick_handler = {},
-                     ControlHandler control_handler = {});
+                     ControlHandler control_handler = {}, LogProvider log_provider = {});
 
     /**
      * @brief Binds 127.0.0.1 and begins accepting HTTP connections.
@@ -67,6 +69,7 @@ class StatusHttpServer final : public std::enable_shared_from_this<StatusHttpSer
     SnapshotProvider snapshot_provider_;
     KickHandler kick_handler_;
     ControlHandler control_handler_;
+    LogProvider log_provider_;
     std::string control_token_;
     std::shared_ptr<const std::string> index_html_;
     std::shared_ptr<const std::string> styles_css_;

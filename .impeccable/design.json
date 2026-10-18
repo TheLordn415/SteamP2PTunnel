@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-10-16T01:36:49+00:00",
+  "generatedAt": "2026-10-18T14:28:08+00:00",
   "title": "Design System: Steam P2P Tunnel",
   "extensions": {
     "colorMeta": {
@@ -205,6 +205,10 @@
       "numeric": {
         "displayName": "Copyable value",
         "purpose": "Prominent Consolas identifier and endpoint values with tabular figures."
+      },
+      "log": {
+        "displayName": "Log records",
+        "purpose": "Read-only Consolas records with preserved whitespace, four-space tabs, and horizontal scrolling; the active filename also uses Consolas at 13px."
       }
     },
     "shadows": [
@@ -268,10 +272,24 @@
       "css": "button, a, input, select { outline-offset: 4px; } button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .table-scroll:focus-visible { outline: 2px solid var(--accent); }",
       "scrollRegion": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"players-heading\">"
     },
+    "logFocus": {
+      "purpose": "The named Logs region is keyboard-focusable with a -3px outline offset. Records have aria-live off; closing the native modal restores focus to its header trigger.",
+      "css": ".logs-viewport { outline-offset: -3px; }",
+      "scrollRegion": "<div id=\"logs-viewport\" class=\"logs-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Logs\"><pre id=\"logs-text\" aria-live=\"off\"></pre></div>"
+    },
+    "identityAsset": {
+      "path": "web/assets/logo.png",
+      "purpose": "The supplied PNG sits beside the readable product name in the shared header and supplies the browser favicon. Preserve its bytes; interface control icons remain inline SVG.",
+      "css": ".brand-logo { width: 40px; height: 40px; object-fit: contain; flex-shrink: 0; } @media (max-width: 760px) { .brand-logo { width: 32px; height: 32px; } }"
+    },
     "breakpoints": [
       {
         "name": "compact",
         "value": "760px"
+      },
+      {
+        "name": "logs-compact",
+        "value": "600px"
       },
       {
         "name": "narrow",
@@ -287,8 +305,13 @@
         ".impeccable/surfaces/web-index-html.md"
       ],
       "visualSample": ".impeccable/review/mobile-keyboard.png",
+      "extensionVisualSamples": [
+        ".impeccable/review/desktop.png (1440x1000, Russian)",
+        ".impeccable/review/mobile.png (390x844, Ukrainian)",
+        ".impeccable/review/mobile-en.png (390x844, English)"
+      ],
       "tonalRamps": "Synthesized OKLCH lightness previews, holding each extracted color hue/chroma constant; these are exploratory panel metadata, not additional application tokens.",
-      "limits": "This extraction documents source rules and the inspected screenshot. It does not independently establish browser computed-style values or real Steam connectivity. The earlier direction brief proposed #c7d5e0 primary ink; the shipped --ink value #e0e7ed is normative here. Component previews are framework-free visual samples; runtime clipboard, polling, dialogs, and tab navigation remain in web/app.js."
+      "limits": "This extraction documents source rules and the inspected screenshots. It does not independently establish browser computed-style values or real Steam connectivity. The earlier direction brief proposed #c7d5e0 primary ink; the shipped --ink value #e0e7ed is normative here. Component previews are framework-free visual samples; runtime clipboard, polling, dialogs, and tab navigation remain in web/app.js. The Logs preview is static; full-file clipboard and native Save As actions are implemented by the application."
     }
   },
   "components": [
@@ -363,6 +386,14 @@
       "css": ".ds-path{font-family:\"Segoe UI\",system-ui,sans-serif;display:flex;gap:14px;align-items:center;color:var(--muted,#a7bacb);font-size:13px;line-height:1.5;margin:26px 2px 40px;min-width:0}.ds-path>span:not(.ds-path-line){max-width:27%;overflow-wrap:anywhere}.ds-path-line{height:1px;flex:1;background:#53687a;position:relative}.ds-path-line::after{content:\"\";position:absolute;inset:0;background:var(--green,#a4d374);transform:scaleX(0);transform-origin:left;transition:transform 350ms cubic-bezier(.16,1,.3,1)}.ds-connected .ds-path-line::after{transform:scaleX(1)}.ds-path-steam{color:var(--accent,#66c0f4);font-weight:600}@media(max-width:460px){.ds-path{gap:9px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}"
     },
     {
+      "name": "Logs modal",
+      "kind": "custom",
+      "refersTo": "logs-dialog",
+      "description": "Shared-header diagnostic modal, localized in English, Russian, and Ukrainian. It combines the active filename, textual live/paused status, a read-only monospace region, Pause/Resume and Jump to latest controls, and full-file Copy all / native Save as actions. The recent-record view is bounded; selecting text pauses updates and closing restores trigger focus. This preview reproduces visual states without polling or native actions.",
+      "html": "<section class=\"ds-logs-dialog\" aria-label=\"Logs preview\"><div class=\"ds-logs-layout\"><div class=\"ds-logs-heading\"><div><h2>Logs</h2><p class=\"ds-logs-filename\">steam-tunnel.log</p></div><button class=\"ds-logs-quiet ds-logs-close\" type=\"button\">Close</button></div><div class=\"ds-logs-toolbar\"><span class=\"ds-logs-status\">Live · updates every 0.5 s</span><div class=\"ds-logs-navigation\"><button class=\"ds-logs-secondary\" type=\"button\" aria-pressed=\"false\">Pause</button><button class=\"ds-logs-quiet\" type=\"button\">Jump to latest</button></div></div><div class=\"ds-logs-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Logs\"><pre aria-live=\"off\">[2026-10-18 17:30:00] [info] Local interface ready&#10;[2026-10-18 17:30:01] [info] Україна / Русский / English</pre></div><div class=\"ds-logs-notices\"><p>Only recent records are shown. Copy and save include the whole file.</p></div><div class=\"ds-logs-footer\"><p>Includes previous runs in the active file. Copy and save use the full file.</p><div class=\"ds-logs-actions\"><button class=\"ds-logs-secondary\" type=\"button\">Copy all</button><button class=\"ds-logs-primary\" type=\"button\">Save as…</button></div></div></div></section>",
+      "css": ".ds-logs-dialog{font:15px/1.5 \"Segoe UI\",system-ui,sans-serif;color:var(--ink,#e0e7ed);background:var(--surface,#1b2838);border:0;border-radius:var(--radius,12px);box-shadow:0 24px 70px #0008;width:1100px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto}.ds-logs-layout{display:flex;flex-direction:column;height:min(800px,calc(100dvh - 40px));min-height:0}.ds-logs-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:27px 30px 16px;flex:0 0 auto}.ds-logs-heading>div{min-width:0}.ds-logs-heading h2{font-size:21px;font-weight:600;line-height:1.3;margin:0}.ds-logs-filename{font-family:Consolas,monospace;font-size:13px;color:var(--muted,#a7bacb);font-variant-numeric:tabular-nums;margin:7px 0 0;overflow-wrap:anywhere}.ds-logs-toolbar,.ds-logs-navigation,.ds-logs-actions{display:flex;align-items:center;gap:12px}.ds-logs-toolbar{justify-content:space-between;padding:0 30px 16px;flex-wrap:wrap}.ds-logs-status{font-size:13px;color:var(--green,#a4d374)}.ds-logs-status[data-paused=true]{color:var(--muted,#a7bacb)}.ds-logs-viewport{flex:1 1 auto;min-height:120px;min-width:0;overflow:auto;overflow-anchor:none;background:#111c28;margin:0 20px;padding:18px 20px;border-radius:5px;outline-offset:-3px}.ds-logs-viewport pre{font:13px/1.65 Consolas,monospace;white-space:pre;margin:0;tab-size:4}.ds-logs-notices{flex:0 0 auto;padding:0 30px}.ds-logs-notices p{font-size:13px;color:var(--muted,#a7bacb);margin:12px 0 0}.ds-logs-footer{display:flex;justify-content:space-between;align-items:center;flex:0 0 auto;margin-top:16px;padding:18px 30px;background:#152231;border-top:1px solid var(--line,#3b4d5e);gap:20px}.ds-logs-footer>p{max-width:54ch;font-size:13px;margin:0;color:var(--muted,#a7bacb)}.ds-logs-actions{flex:0 0 auto}.ds-logs-quiet,.ds-logs-secondary,.ds-logs-primary{font-family:\"Segoe UI\",system-ui,sans-serif;line-height:1.5;cursor:pointer;outline-offset:4px}.ds-logs-quiet{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;background:transparent;color:var(--muted,#a7bacb);padding:9px 10px;border-radius:6px;font-size:13px}.ds-logs-close{font-size:12px}.ds-logs-quiet:hover:not(:disabled){background:#2a3a4b;color:var(--ink,#e0e7ed)}.ds-logs-secondary,.ds-logs-primary{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:43px;border-radius:5px;padding:10px 19px;font-size:14px;font-weight:600;transition:transform 140ms ease-out,background 140ms ease-out}.ds-logs-secondary{border:1px solid #587087;background:#23384c;color:var(--ink,#e0e7ed)}.ds-logs-secondary:hover:not(:disabled){background:#304d65}.ds-logs-primary{border:0;background:var(--accent,#66c0f4);color:var(--accent-ink,#102335)}.ds-logs-primary:hover:not(:disabled){background:#91d4fa}.ds-logs-dialog button:focus-visible{outline:2px solid var(--accent,#66c0f4)}.ds-logs-dialog button:active:not(:disabled){transform:scale(.975)}.ds-logs-dialog button:disabled{opacity:.48;cursor:default}@media(max-width:760px){.ds-logs-heading{padding:22px;padding-bottom:16px}.ds-logs-footer{padding:16px 22px}}@media(max-width:600px){.ds-logs-dialog{width:calc(100vw - 16px);max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}.ds-logs-layout{height:calc(100dvh - 24px)}.ds-logs-heading{padding:20px 18px 16px}.ds-logs-toolbar{padding:0 18px 14px;gap:10px}.ds-logs-navigation{gap:4px}.ds-logs-viewport{margin:0 8px;padding:14px 12px}.ds-logs-notices{padding:0 18px}.ds-logs-footer{padding:16px 18px;align-items:stretch;flex-direction:column;gap:14px}.ds-logs-actions>button{flex:1}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}"
+    },
+    {
       "name": "Participant table viewport",
       "kind": "custom",
       "description": "A named, focusable region retains a wide diagnostics table and horizontal keyboard scrolling on small screens.",
@@ -375,7 +406,7 @@
     "overview": "The approved Steam-inspired direction uses a navy shell, blue-gray work surfaces, cyan interaction, and familiar Windows text. It is calm and practical: the visual hierarchy makes a usable address, a setup action, and the current connection state easy to find. This name describes the approved world; no separate metaphor workshop was performed.\n\nWork surfaces remain flat and compact, with enough internal space for labels, translated explanations, and readable diagnostics. Larger endpoint values and stable numeric columns give operational data its own hierarchy. Motion acknowledges an action or a real state change and respects reduced-motion preferences.",
     "keyCharacteristics": [
       "Navy tonal layers with cyan actions and focus.",
-      "Segoe UI interface text and Consolas endpoint values.",
+      "Segoe UI interface text and Consolas endpoint values and logs.",
       "Compact native controls, soft rectangular surfaces, and inline SVG icons.",
       "Explicit textual status alongside green or red state color.",
       "Responsive forms and a keyboard-accessible scrolling participant table."

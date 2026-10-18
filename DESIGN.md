@@ -56,6 +56,11 @@ typography:
     fontSize: "clamp(16px, 1.7vw, 21px)"
     fontWeight: 400
     lineHeight: 1.5
+  log:
+    fontFamily: "Consolas, monospace"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.65
 rounded:
   control: "5px"
   quiet: "6px"
@@ -118,6 +123,17 @@ components:
     textColor: "{colors.green}"
   status-disconnected:
     textColor: "{colors.red}"
+  logs-dialog:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.surface}"
+    width: "1100px"
+  logs-viewport:
+    backgroundColor: "#111c28"
+    textColor: "{colors.ink}"
+    typography: "{typography.log}"
+    rounded: "{rounded.control}"
+    padding: "18px 20px"
 ---
 
 # Design System: Steam P2P Tunnel
@@ -133,7 +149,7 @@ Work surfaces remain flat and compact, with enough internal space for labels, tr
 **Key Characteristics:**
 
 - Navy tonal layers with cyan actions and focus.
-- Segoe UI interface text and Consolas endpoint values.
+- Segoe UI interface text and Consolas endpoint values and logs.
 - Compact native controls, soft rectangular surfaces, and inline SVG icons.
 - Explicit textual status alongside green or red state color.
 - Responsive forms and a keyboard-accessible scrolling participant table.
@@ -149,7 +165,7 @@ The palette follows the familiar Steam navy and cyan relationship, with pale tex
 
 ### Secondary
 
-- **Connection Green** (`green`): connected or active state text, health dots, and the resolved connection path.
+- **Connection Green** (`green`): connected or active state text, health dots, the resolved connection path, and live-log status and success feedback.
 - **Connection Red** (`red`): disconnected or kicked state text, unavailable health, invalid field borders, and destructive quiet actions. These are semantic states, not competing action accents.
 
 ### Neutral
@@ -173,7 +189,7 @@ The palette follows the familiar Steam navy and cyan relationship, with pale tex
 
 **Body Font:** The same Segoe UI stack.
 
-**Label/Mono Font:** Consolas with monospace fallback for the copyable Lobby ID and endpoint. Numeric inputs and participant measurement cells also use tabular figures while retaining the interface family.
+**Label/Mono Font:** Consolas with monospace fallback for the copyable Lobby ID, endpoint, active log filename, and read-only log text. Numeric inputs and participant measurement cells also use tabular figures while retaining the interface family.
 
 **Character:** Familiar interface type keeps English, Russian, and Ukrainian labels in one coherent system. Weight and size establish hierarchy; there is no decorative display treatment.
 
@@ -186,6 +202,7 @@ The palette follows the familiar Steam navy and cyan relationship, with pale tex
 - **Label:** field labels; primary and secondary actions use the heavier action role.
 - **Supporting:** field hints use the recorded supporting role. Other compact interface copy uses 13px with inherited 1.5 line height.
 - **Numeric:** prominent copyable values. The host setup port is a separate 25px, weight-600 emphasis within a taller field.
+- **Log:** fixed-width records in a preserved-whitespace viewport, with a four-space tab size and horizontal scrolling for long lines. The filename uses the numeric family at the compact 13px heading-metadata size.
 
 Participant headers and badges use 12px, table cells 13px, player names 14px at weight 600, and secondary per-player metadata 11px. These are deliberately compact diagnostics; do not apply the metadata size to forms or reading copy.
 
@@ -202,6 +219,8 @@ The spatial rhythm is observed, not a strict mathematical scale: small relations
 At 760px and below, the header becomes 74px tall, the identity is hidden, action text collapses while accessible names remain, main and footer gutters become 18px, and the endpoint strip becomes one column. Most dialog padding becomes 22px. At 460px and below, role cards become compact horizontal compositions in one column, settings become one column, and the smallest header gutters become 15px.
 
 The participant table keeps its 900px minimum width inside a horizontally scrollable, focusable named region. Narrow displays retain real column relationships through scrolling. Long identifiers and participant names can wrap. Settings are capped by the viewport height: the content scrolls while the heading, tabs, and Apply footer remain in the modal structure.
+
+Logs uses a wider modal (1100px), bounded to the viewport with a column height of `min(800px, calc(100dvh - 40px))`. Its heading, wrapping toolbar, notices, and footer stay outside the flexible scrolling text viewport. The viewport has 20px side margins, 18px by 20px padding, and a 120px minimum height. At 600px and below, the dialog leaves 8px side gutters, its column height becomes `calc(100dvh - 24px)`, the text viewport uses 8px margins and 14px by 12px padding, and the footer stacks its scope note above two equally flexible actions. This keeps translated controls visible at 390px without wrapping log records.
 
 ## Elevation & Depth
 
@@ -253,7 +272,7 @@ Native inputs and selects remain recognizable inside a dark well.
 
 ### Navigation
 
-The header uses a cyan line icon, readable product name, language picker, and Settings action. The language picker uses local SVG flag assets plus language names; its trigger has an accessible language name when the visible label collapses. Opening moves focus into the options; Escape closes it and restores trigger focus.
+The shared header uses the supplied local PNG (`web/assets/logo.png`) beside the readable product name, followed by the language picker, Logs, and Settings actions on every screen. The logo is contained in a 40px square on desktop and a 32px square at 760px and below; the same PNG supplies the browser favicon. Preserve the supplied asset byte-for-byte. The language picker uses local SVG flag assets plus language names; its trigger has an accessible language name when the visible label collapses. Opening moves focus into the options; Escape closes it and restores trigger focus. Logs and Settings retain accessible action names when their visible text collapses.
 
 Settings navigation uses muted text and a cyan underline for the selected tab. It has a roving tab stop with Left/Right, Home, and End behavior; the selected panel is explicitly associated with its tab. There is no separate tab-hover fill in the source. Preserve the shared focus outline.
 
@@ -272,6 +291,10 @@ The local/Steam/peer path is the signature state visualization. Two 1px lines fi
 ### Dialogs and Feedback
 
 Native modal dialogs use the work-surface fill, 12px corners, the modal shadow, and a dark backdrop. Settings is 740px wide; confirmations are 440px wide. Both respect viewport bounds. A 160ms entrance moves from a 6px downward offset and 0.985 scale into place. Confirmation initially focuses Cancel. Settings Apply is an explicit action, with disabled, unsaved, conflict, and validation feedback states.
+
+Logs reuses the modal treatment with a dark, 5px-corner reading well. The localized English, Russian, and Ukrainian heading shows the wrapping active filename; the toolbar pairs textual status with a secondary Pause/Resume toggle and a quiet Jump to latest action. Live status and successful copy/save feedback are green; paused, unavailable, and busy status use supporting ink. The read-only log region is named and keyboard-focusable, uses a `-3px` outline offset, and preserves horizontal and vertical scrolling. Its records are not announced as a live region. Scrolling away from the bottom stops following new records; selecting log text pauses updates, while Resume or Jump to latest restores following. Closing returns focus to the header Logs action.
+
+The Logs footer separates a readable scope note from secondary Copy all and primary Save as actions. The bounded recent-record view can show a truncation notice; both actions operate on the entire active file, including previous runs. Busy or unavailable actions are disabled. Inline text reports empty/loading, read errors, and action results; native save cancellation does not show an error.
 
 Runtime notices use inline explanatory text with optional technical details. Toasts are bottom-centered floating utilities and disappear after 4500ms. Progress uses a 32px spinner with a 1s linear rotation; reduced motion disables animations and transitions globally, leaving the explanatory status text available. Motion and focus CSS are preserved in the sidecar because the frontmatter component schema cannot express them.
 
