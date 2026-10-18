@@ -1,4 +1,5 @@
 #include "steam_tunnel/desktop_shell.hpp"
+#include "steam_tunnel/resource_ids.h"
 
 #include <Windows.h>
 #include <shellapi.h>
@@ -70,6 +71,14 @@ class DesktopShell::Impl final {
         window_class.cbSize = sizeof(window_class);
         window_class.lpfnWndProc = window_proc;
         window_class.hInstance = instance;
+        window_class.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP_ICON),
+                                                           IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+                                                           GetSystemMetrics(SM_CYICON), LR_SHARED));
+        window_class.hIconSm = static_cast<HICON>(
+            LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                       GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+        if (!window_class.hIcon || !window_class.hIconSm)
+            throw std::runtime_error("Cannot load the embedded application icon");
         window_class.lpszClassName = key_.c_str();
         if (!RegisterClassExW(&window_class))
             throw std::runtime_error("Cannot register the tray window class");
@@ -84,7 +93,7 @@ class DesktopShell::Impl final {
         icon_.uID = 1;
         icon_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         icon_.uCallbackMessage = tray_message;
-        icon_.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+        icon_.hIcon = window_class.hIconSm;
         wcscpy_s(icon_.szTip, L"Steam P2P Tunnel");
         add_tray();
         return true;

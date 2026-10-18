@@ -1,4 +1,5 @@
 #include "steam_tunnel/desktop_shell.hpp"
+#include "steam_tunnel/resource_ids.h"
 
 #include <Windows.h>
 #include <catch2/catch_test_macros.hpp>
@@ -95,6 +96,27 @@ bool is_above(HWND upper, HWND lower) {
 }
 
 } // namespace
+
+TEST_CASE("Application icon is embedded and loads at notification and window sizes") {
+    const auto instance = GetModuleHandleW(nullptr);
+    REQUIRE(FindResourceW(instance, MAKEINTRESOURCEW(IDI_APP_ICON), MAKEINTRESOURCEW(14)));
+    for (const int size : {16, 20, 24, 32, 48}) {
+        const auto icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_APP_ICON),
+                                                        IMAGE_ICON, size, size, LR_SHARED));
+        REQUIRE(icon);
+        ICONINFO info{};
+        REQUIRE(GetIconInfo(icon, &info));
+        BITMAP bitmap{};
+        const auto bytes = GetObjectW(info.hbmColor, sizeof(bitmap), &bitmap);
+        if (info.hbmColor)
+            DeleteObject(info.hbmColor);
+        if (info.hbmMask)
+            DeleteObject(info.hbmMask);
+        REQUIRE(bytes == sizeof(bitmap));
+        REQUIRE(bitmap.bmWidth == size);
+        REQUIRE(bitmap.bmHeight == size);
+    }
+}
 
 TEST_CASE("Desktop activation forwards full Lobby IDs and shutdown on the owning thread") {
     const std::wstring key = L"SteamTunnel.NativeTest." + std::to_wstring(GetCurrentProcessId());

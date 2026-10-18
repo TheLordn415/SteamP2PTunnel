@@ -10,6 +10,7 @@ project(
 if(NOT WIN32)
     message(FATAL_ERROR "Steam P2P Tunnel currently supports Windows only")
 endif()
+enable_language(RC)
 option(STEAM_TUNNEL_BUILD_TESTS "Build Steam P2P Tunnel tests" ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -107,10 +108,12 @@ else()
 endif()
 
 add_executable(steam-tunnel WIN32
+    resources/windows/application.rc
     src/application.cpp
     src/logging.cpp
     src/main.cpp
 )
+target_include_directories(steam-tunnel PRIVATE resources/windows)
 target_compile_features(steam-tunnel PRIVATE cxx_std_20)
 target_link_libraries(steam-tunnel
     PRIVATE
@@ -122,6 +125,7 @@ set_property(TARGET steam-tunnel APPEND PROPERTY LINK_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/index.html"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/styles.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/app.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/logo.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/flags/en.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/flags/ru.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/flags/uk.svg"
@@ -167,7 +171,8 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     include(CTest)
     find_package(Catch2 3 CONFIG REQUIRED)
 
-    add_executable(steam_tunnel_ui_fixture tests/ui_fixture.cpp)
+    add_executable(steam_tunnel_ui_fixture tests/ui_fixture.cpp resources/windows/application.rc)
+    target_include_directories(steam_tunnel_ui_fixture PRIVATE resources/windows)
     target_link_libraries(steam_tunnel_ui_fixture PRIVATE steam_tunnel_core)
     if(MSVC)
         target_compile_options(steam_tunnel_ui_fixture PRIVATE /W4 /permissive- /utf-8)
@@ -198,6 +203,8 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     )
 
     function(configure_steam_tunnel_test target_name)
+        target_sources(${target_name} PRIVATE resources/windows/application.rc)
+        target_include_directories(${target_name} PRIVATE resources/windows)
         target_link_libraries(${target_name}
             PRIVATE
                 steam_tunnel_core

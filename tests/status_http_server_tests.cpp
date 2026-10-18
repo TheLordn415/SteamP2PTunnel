@@ -33,6 +33,8 @@ class TemporaryWebRoot final {
             R"(<!doctype html><link rel="stylesheet" href="/styles.css"><script src="/app.js" defer></script><h1>Steam P2P Tunnel</h1>)");
         write("styles.css", "body { color: white; }");
         write("app.js", "fetch('/api/status');");
+        std::filesystem::create_directory(root_ / "assets");
+        write("assets/logo.png", std::string(1024U * 1024U + 17U, '\0'));
     }
 
     ~TemporaryWebRoot() {
@@ -191,6 +193,16 @@ TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {
     REQUIRE(status.find("application/json; charset=utf-8") != std::string::npos);
     REQUIRE(status.find("109775241234567890") != std::string::npos);
     REQUIRE(status.find("\"ping_ms\":31") != std::string::npos);
+    const auto logo = request(port, "/assets/logo.png");
+    REQUIRE(logo.starts_with("HTTP/1.1 200 OK"));
+    REQUIRE(logo.find("Content-Type: image/png") != std::string::npos);
+    REQUIRE(logo.size() - logo.find("\r\n\r\n") - 4U == 1024U * 1024U + 17U);
+    REQUIRE(request(port, "/assets/../styles.css").starts_with("HTTP/1.1 404"));
+    {
+        std::ofstream oversized{web_root.path() / "assets/logo.png", std::ios::binary};
+        oversized << std::string(4U * 1024U * 1024U + 1U, '\0');
+    }
+    REQUIRE(request(port, "/assets/logo.png").starts_with("HTTP/1.1 404"));
 
     const auto settings_response = request(port, "/api/config");
     REQUIRE(settings_response.starts_with("HTTP/1.1 200 OK"));

@@ -37,15 +37,16 @@ constexpr std::string_view kick_path_prefix = "/api/players/";
 constexpr std::string_view kick_path_suffix = "/kick";
 constexpr std::string_view control_header_name = "x-steam-tunnel-control";
 
-std::shared_ptr<const std::string> read_asset(const std::filesystem::path& web_root,
-                                              const std::string_view filename) {
+std::shared_ptr<const std::string>
+read_asset(const std::filesystem::path& web_root, const std::string_view filename,
+           const std::uintmax_t size_limit = maximum_asset_size) {
     const std::filesystem::path path = web_root / filename;
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error) || error) {
         throw StatusHttpServerError("Status page asset is missing or unreadable: " + path.string());
     }
     const std::uintmax_t file_size = std::filesystem::file_size(path, error);
-    if (error || file_size == 0U || file_size > maximum_asset_size) {
+    if (error || file_size == 0U || file_size > size_limit) {
         throw StatusHttpServerError("Status page asset size is invalid: " + path.string());
     }
 
@@ -303,6 +304,14 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
         }
         if (target_ == "/app.js") {
             asset("text/javascript", *app_js_);
+            return;
+        }
+        if (target_ == "/assets/logo.png") {
+            try {
+                asset("image/png", *read_asset(web_root_, "assets/logo.png", 4U * 1024U * 1024U));
+            } catch (const StatusHttpServerError&) {
+                reject(404, "not_found");
+            }
             return;
         }
         if (target_ == "/flags/en.svg" || target_ == "/flags/ru.svg" ||

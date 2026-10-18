@@ -135,10 +135,11 @@ input[type="number"] {
   font-size: 19px;
   white-space: nowrap;
 }
-.brand svg {
-  width: 34px;
-  height: 34px;
-  color: var(--accent);
+.brand-logo {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 .brand strong {
   font-weight: 650;
@@ -787,9 +788,9 @@ dialog::backdrop {
     font-size: 16px;
     gap: 8px;
   }
-  .brand svg {
-    width: 28px;
-    height: 28px;
+  .brand-logo {
+    width: 32px;
+    height: 32px;
   }
   .header-actions {
     gap: 3px;

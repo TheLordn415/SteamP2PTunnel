@@ -1,0 +1,3 @@
+#include "../../include/steam_tunnel/resource_ids.h"
+
+IDI_APP_ICON ICON "logo.ico"
