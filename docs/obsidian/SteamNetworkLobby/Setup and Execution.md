@@ -24,7 +24,7 @@ Preferred repository workflow:
 .\build.bat
 ```
 
-It locates vcpkg, validates the Steamworks SDK, configures Release x64 static dependencies, builds, runs all tests and installs to `dist/`. Manual commands are documented in `README.md`; the effective build graph is in `CMakeLists.txt`.
+It locates vcpkg, validates the Steamworks SDK, configures Release x64 with static dependencies, builds, runs tests, and installs to `dist/`. [Manual build commands](../../../USER-GUIDE.md#сборка)
 
 Steamworks SDK discovery order:
 
@@ -34,7 +34,7 @@ Steamworks SDK discovery order:
 
 ## Package contents
 
-`steam-tunnel.exe`, `steam_api64.dll`, `steam_appid.txt`, config example, `web/`, batch wrappers, README and licenses. Web assets are required when status page is enabled.
+The package contains `steam-tunnel.exe`, `steam_api64.dll`, `steam_appid.txt`, the sample config, `web/`, batch wrappers, the README, the user guide, and component licenses. Keep the `web/` folder when using the browser interface.
 
 ## Runtime commands
 
@@ -65,5 +65,5 @@ Ctrl+C sets an atomic flag; the main loop stops status/listeners/sessions/transp
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Observed on 2026-08-24: 92/92 passed. Real Steam verification still requires two distinct accounts/sessions; checklist in `README.md` and [[Testing]].
+On 2026-08-24, 92 of 92 tests passed. Real Steam verification requires two distinct accounts or sessions. [Manual testing checklist](../../../USER-GUIDE.md#ручная-проверка) · [[Testing]]
 

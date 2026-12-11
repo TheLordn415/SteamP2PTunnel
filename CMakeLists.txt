@@ -162,6 +162,7 @@ install(FILES
     config/config.example.json
     LICENSES.txt
     README.md
+    USER-GUIDE.md
     DESTINATION .
 )
 install(PROGRAMS
