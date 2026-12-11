@@ -68,7 +68,11 @@
           </svg>
           <span data-i18n="logs">Logs</span>
         </button>
-        <button id="open-settings" class="quiet settings-trigger">
+        <button
+          id="open-settings"
+          class="quiet settings-trigger"
+          aria-haspopup="dialog"
+        >
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 7h16M4 17h16M8 4v6M16 14v6" /></svg
           ><span data-i18n="settings">Settings</span>
@@ -106,7 +110,7 @@
 
       <section data-view="choose" class="welcome narrow">
         <div class="page-heading">
-          <h1 data-i18n="chooseTitle">Choose your role</h1>
+          <h1 tabindex="-1" data-i18n="chooseTitle">Choose your role</h1>
           <p data-i18n="chooseHint">
             Share your local server or connect to a friend's lobby.
           </p>
@@ -147,15 +151,15 @@
       <section data-view="host" class="narrow" hidden>
         <button class="back quiet" data-back data-i18n="back">Back</button>
         <div class="page-heading">
-          <h1 data-i18n="hostTitle">Create a lobby</h1>
+          <h1 tabindex="-1" data-i18n="hostTitle">Create a lobby</h1>
           <p data-i18n="hostSetupHint">
             Start your game server first, then enter its port.
           </p>
         </div>
         <form id="host-form" class="setup-form" novalidate>
-          <label
-            ><span data-i18n="target_port">Server port</span
-            ><input
+          <div class="setup-field">
+            <label for="host-port" data-i18n="target_port">Server port</label>
+            <input
               id="host-port"
               type="number"
               min="1"
@@ -164,7 +168,10 @@
               required
               inputmode="numeric"
               class="port-input"
-          /></label>
+              aria-describedby="host-port-error"
+            />
+            <p id="host-port-error" class="field-error" hidden></p>
+          </div>
           <label
             ><span data-i18n="connection_type">Protocol</span
             ><select id="host-protocol">
@@ -196,15 +203,15 @@
       <section data-view="client" class="narrow" hidden>
         <button class="back quiet" data-back data-i18n="back">Back</button>
         <div class="page-heading">
-          <h1 data-i18n="clientTitle">Connect to a lobby</h1>
+          <h1 tabindex="-1" data-i18n="clientTitle">Connect to a lobby</h1>
           <p data-i18n="clientSetupHint">
             Ask the host for the Lobby ID or accept their invitation in Steam.
           </p>
         </div>
         <form id="client-form" class="setup-form" novalidate>
-          <label
-            ><span>Lobby ID</span
-            ><input
+          <div class="setup-field">
+            <label for="lobby-input">Lobby ID</label>
+            <input
               id="lobby-input"
               type="text"
               inputmode="numeric"
@@ -213,10 +220,15 @@
               maxlength="20"
               placeholder="109775241234567890"
               required
-          /></label>
-          <label
-            ><span data-i18n="client_port">Preferred local port</span
-            ><input
+              aria-describedby="lobby-input-error"
+            />
+            <p id="lobby-input-error" class="field-error" hidden></p>
+          </div>
+          <div class="setup-field">
+            <label for="client-port" data-i18n="client_port"
+              >Preferred local port</label
+            >
+            <input
               id="client-port"
               type="number"
               min="1"
@@ -224,7 +236,10 @@
               step="1"
               required
               inputmode="numeric"
-          /></label>
+              aria-describedby="client-port-error"
+            />
+            <p id="client-port-error" class="field-error" hidden></p>
+          </div>
           <p class="field-hint" data-i18n="portHint">
             If occupied, we try the next 100 ports. The actual address appears
             after connecting.
@@ -249,8 +264,8 @@
 
       <section data-view="progress" class="narrow progress-view" hidden>
         <div class="spinner" aria-hidden="true"></div>
-        <h1 id="progress-title"></h1>
-        <p data-i18n="progressHint">
+        <h1 id="progress-title" tabindex="-1"></h1>
+        <p id="progress-hint" data-i18n="progressHint">
           Steam is establishing the session. You can cancel this operation.
         </p>
         <button id="cancel-operation" class="secondary" data-i18n="cancel">
@@ -261,7 +276,7 @@
       <section data-view="lobby" class="lobby" hidden>
         <div class="lobby-heading">
           <div>
-            <h1 data-i18n="lobbyTitle">Your lobby</h1>
+            <h1 tabindex="-1" data-i18n="lobbyTitle">Your lobby</h1>
             <p id="lobby-summary"></p>
           </div>
           <button id="leave-lobby" class="secondary" data-i18n="leaveLobby">
@@ -349,6 +364,7 @@
         Quit application
       </button>
     </footer>
+    <p id="setup-announcement" class="visually-hidden" role="status"></p>
     <div id="toast" class="toast" role="status" hidden></div>
 
     <dialog id="settings-dialog" aria-labelledby="settings-title">

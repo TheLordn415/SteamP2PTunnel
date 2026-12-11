@@ -46,6 +46,10 @@ button:disabled {
   cursor: default;
   opacity: 0.48;
 }
+button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.48;
+}
 button,
 a,
 input,
@@ -70,6 +74,14 @@ select {
 }
 [hidden] {
   display: none !important;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 a {
   color: var(--accent);
@@ -173,6 +185,10 @@ input[type="number"] {
   background: #2a3a4b;
   color: var(--ink);
 }
+.quiet[aria-expanded="true"] {
+  background: #2a3a4b;
+  color: var(--ink);
+}
 .language-button {
   min-width: 136px;
   justify-content: flex-start;
@@ -227,6 +243,15 @@ main {
 .narrow {
   width: min(100%, 680px);
   margin: 0 auto;
+}
+[data-view].view-enter:not([hidden]) {
+  animation: view-enter 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes view-enter {
+  from {
+    opacity: 0.76;
+    transform: translateY(5px);
+  }
 }
 .welcome {
   padding-top: 32px;
@@ -302,6 +327,14 @@ main {
   display: grid;
   gap: 22px;
 }
+.setup-field {
+  display: grid;
+  gap: 8px;
+}
+.field-error {
+  color: var(--red);
+  font-size: 13px;
+}
 label {
   display: flex;
   flex-direction: column;
@@ -367,7 +400,7 @@ select:disabled {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.primary:hover:not(:disabled) {
+.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: #91d4fa;
 }
 .secondary {
@@ -378,7 +411,7 @@ select:disabled {
 .secondary:hover:not(:disabled) {
   background: #304d65;
 }
-button:active:not(:disabled) {
+button:active:not(:disabled, [aria-disabled="true"]) {
   transform: scale(0.975);
 }
 .full {
@@ -827,6 +860,9 @@ dialog::backdrop {
   background: none;
   color: var(--muted);
   font-size: 14px;
+}
+.settings-tabs button:hover {
+  color: var(--ink);
 }
 .settings-tabs button[aria-selected="true"] {
   border-color: var(--accent);

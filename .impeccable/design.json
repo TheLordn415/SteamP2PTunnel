@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-10-18T14:28:08+00:00",
+  "generatedAt": "2026-12-11T08:55:43Z",
   "title": "Design System: Steam P2P Tunnel",
   "extensions": {
     "colorMeta": {
@@ -245,6 +245,11 @@
         "purpose": "Enabled button :active state."
       },
       {
+        "name": "view-enter",
+        "value": "160ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "A newly shown view moves from 0.76 opacity and translateY(5px) to full opacity and its resting position. Runs on navigation and honors reduced motion."
+      },
+      {
         "name": "connection-resolve",
         "value": "transform 350ms cubic-bezier(0.16, 1, 0.3, 1)",
         "purpose": "Each path-line fill moves from scaleX(0) to scaleX(1) when connected."
@@ -268,7 +273,7 @@
     ],
     "focus": {
       "name": "shared-visible-focus",
-      "purpose": "Cyan 2px outline for keyboard focus, independent of hover. Controls offset 4px; summary and the participant scroll region retain the native zero offset.",
+      "purpose": "Cyan 2px outline for keyboard focus, independent of hover. Controls offset 4px. Summary and the participant scroll region retain the native zero offset. View changes focus the new heading when no dialog is open. Returning from setup focuses the chosen role card.",
       "css": "button, a, input, select { outline-offset: 4px; } button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .table-scroll:focus-visible { outline: 2px solid var(--accent); }",
       "scrollRegion": "<div class=\"table-scroll\" tabindex=\"0\" role=\"region\" aria-labelledby=\"players-heading\">"
     },
@@ -306,21 +311,23 @@
       ],
       "visualSample": ".impeccable/review/mobile-keyboard.png",
       "extensionVisualSamples": [
-        ".impeccable/review/desktop.png (1440x1000, Russian)",
-        ".impeccable/review/mobile.png (390x844, Ukrainian)",
-        ".impeccable/review/mobile-en.png (390x844, English)"
+        ".impeccable/review/desktop.png (Advanced settings)",
+        ".impeccable/review/mobile.png (Client setup validation)",
+        ".impeccable/review/host-lobby.png (Host lobby)",
+        ".impeccable/review/logs-paused.png (paused Logs)",
+        ".impeccable/review/client-lobby-mobile.png (Client lobby)"
       ],
       "tonalRamps": "Synthesized OKLCH lightness previews, holding each extracted color hue/chroma constant; these are exploratory panel metadata, not additional application tokens.",
-      "limits": "This extraction documents source rules and the inspected screenshots. It does not independently establish browser computed-style values or real Steam connectivity. The earlier direction brief proposed #c7d5e0 primary ink; the shipped --ink value #e0e7ed is normative here. Component previews are framework-free visual samples; runtime clipboard, polling, dialogs, and tab navigation remain in web/app.js. The Logs preview is static; full-file clipboard and native Save As actions are implemented by the application."
+      "limits": "Source rules and screenshots from a simulated browser fixture support this extraction. Component previews are framework-free visual samples. The browser implements validation, clipboard actions, polling, dialogs, tab navigation, and the native Save As action. Real Steam connectivity requires separate-account acceptance testing."
     }
   },
   "components": [
     {
       "name": "Primary action",
       "kind": "button",
-      "description": "The principal setup or Apply action; cyan fill, lightened hover, visible keyboard outline, and a brief press response.",
+      "description": "The principal setup or Apply action uses a cyan fill, lightened hover, visible keyboard outline, and brief press response. A pending setup action uses aria-disabled and remains focusable.",
       "html": "<button class=\"ds-primary\" type=\"button\">Create lobby</button>",
-      "css": ".ds-primary{font-family:\"Segoe UI\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:43px;border-radius:5px;padding:10px 19px;font-size:14px;line-height:1.5;font-weight:600;cursor:pointer;transition:transform 140ms ease-out,background 140ms ease-out;border:0;background:var(--accent,#66c0f4);color:var(--accent-ink,#102335)}.ds-primary:hover:not(:disabled){background:#91d4fa}.ds-primary:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-primary:active:not(:disabled){transform:scale(.975)}.ds-primary:disabled{opacity:.48;cursor:default}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "css": ".ds-primary{font-family:\"Segoe UI\",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:43px;border-radius:5px;padding:10px 19px;font-size:14px;line-height:1.5;font-weight:600;cursor:pointer;transition:transform 140ms ease-out,background 140ms ease-out;border:0;background:var(--accent,#66c0f4);color:var(--accent-ink,#102335)}.ds-primary:hover:not(:disabled,[aria-disabled=\"true\"]){background:#91d4fa}.ds-primary:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-primary:active:not(:disabled,[aria-disabled=\"true\"]){transform:scale(.975)}.ds-primary:disabled,.ds-primary[aria-disabled=\"true\"]{opacity:.48;cursor:default}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
       "refersTo": "button-primary"
     },
     {
@@ -342,17 +349,17 @@
     {
       "name": "Labeled field",
       "kind": "input",
-      "description": "Native number input with a dark well, brighter hover border, and a persistent visible keyboard outline.",
-      "html": "<label class=\"ds-label\"><span>Preferred local port</span><input class=\"ds-field\" type=\"number\" value=\"25565\" min=\"1\" max=\"65535\" step=\"1\" required><span class=\"ds-hint\">The actual address appears after connecting.</span></label>",
-      "css": ".ds-label{font-family:\"Segoe UI\",system-ui,sans-serif;display:flex;flex-direction:column;gap:8px;font-size:14px;font-weight:500;line-height:1.5;color:var(--ink,#e0e7ed);max-width:340px;min-width:0}.ds-field{font-family:\"Segoe UI\",system-ui,sans-serif;width:100%;min-width:0;height:44px;background:#111c28;color:var(--ink,#e0e7ed);border:1px solid #536b80;border-radius:5px;padding:9px 12px;font-size:14px;line-height:1.5;caret-color:var(--accent,#66c0f4);font-variant-numeric:tabular-nums;transition:border-color 160ms ease-out}.ds-field:hover{border-color:#7a9ab3}.ds-field:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-field[aria-invalid=\"true\"]{border-color:var(--red,#ffb0a5)}.ds-field:disabled{opacity:.5}.ds-hint{font-size:13px;line-height:1.55;font-weight:400;color:var(--muted,#a7bacb)}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
+      "description": "Native number input with a dark well and visible keyboard focus. Invalid setup fields use a red border and corrective text beneath the control.",
+      "html": "<div class=\"ds-field-group\"><label class=\"ds-label\" for=\"ds-client-port\">Preferred local port</label><input class=\"ds-field\" id=\"ds-client-port\" type=\"number\" value=\"0\" min=\"1\" max=\"65535\" step=\"1\" required aria-invalid=\"true\" aria-describedby=\"ds-client-port-error\"><p class=\"ds-field-error\" id=\"ds-client-port-error\">Enter a whole port number from 1 to 65535.</p></div>",
+      "css": ".ds-field-group{font-family:\"Segoe UI\",system-ui,sans-serif;display:grid;gap:8px;line-height:1.5;color:var(--ink,#e0e7ed);max-width:340px;min-width:0}.ds-label{font-size:14px;font-weight:500}.ds-field{box-sizing:border-box;font-family:inherit;width:100%;min-width:0;height:44px;background:#111c28;color:var(--ink,#e0e7ed);border:1px solid #536b80;border-radius:5px;padding:9px 12px;font-size:14px;line-height:1.5;caret-color:var(--accent,#66c0f4);font-variant-numeric:tabular-nums;transition:border-color 160ms ease-out}.ds-field:hover{border-color:#7a9ab3}.ds-field:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px}.ds-field[aria-invalid=\"true\"]{border-color:var(--red,#ffb0a5)}.ds-field:disabled{opacity:.5}.ds-field-error{color:var(--red,#ffb0a5);font-size:13px;margin:0}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}",
       "refersTo": "field"
     },
     {
       "name": "Settings tabs",
       "kind": "nav",
-      "description": "Selected tabs use cyan text and underline. Runtime code supplies a roving tab stop, panel association, and arrow/Home/End navigation; the preview is a visual sample.",
+      "description": "Settings opens with Basic selected and focused. Selected tabs use cyan text and an underline. Selecting another tab scrolls its panel to the top. The browser provides Left/Right, Home, and End navigation.",
       "html": "<div class=\"ds-tabs\" role=\"tablist\" aria-label=\"Settings\"><button type=\"button\" role=\"tab\" aria-selected=\"true\">Basic</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Network</button><button type=\"button\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Advanced</button></div>",
-      "css": ".ds-tabs{display:flex;gap:24px;padding:0 30px;border-bottom:1px solid var(--line,#3b4d5e);background:var(--surface,#1b2838)}.ds-tabs button{font-family:\"Segoe UI\",system-ui,sans-serif;border:0;border-bottom:2px solid transparent;border-radius:0;padding:12px 0;background:none;color:var(--muted,#a7bacb);font-size:14px;line-height:1.5;cursor:pointer}.ds-tabs button:hover{cursor:pointer}.ds-tabs button[aria-selected=\"true\"]{border-color:var(--accent,#66c0f4);color:var(--accent,#66c0f4)}.ds-tabs button:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-tabs button:active{transform:scale(.975)}@media(max-width:760px){.ds-tabs{padding:0 22px;gap:22px}}@media(max-width:460px){.ds-tabs{gap:18px}.ds-tabs button{font-size:13px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}"
+      "css": ".ds-tabs{display:flex;gap:24px;padding:0 30px;border-bottom:1px solid var(--line,#3b4d5e);background:var(--surface,#1b2838)}.ds-tabs button{font-family:\"Segoe UI\",system-ui,sans-serif;border:0;border-bottom:2px solid transparent;border-radius:0;padding:12px 0;background:none;color:var(--muted,#a7bacb);font-size:14px;line-height:1.5;cursor:pointer}.ds-tabs button:hover{color:var(--ink,#e0e7ed)}.ds-tabs button[aria-selected=\"true\"]{border-color:var(--accent,#66c0f4);color:var(--accent,#66c0f4)}.ds-tabs button:focus-visible{outline:2px solid var(--accent,#66c0f4);outline-offset:4px;}.ds-tabs button:active{transform:scale(.975)}@media(max-width:760px){.ds-tabs{padding:0 22px;gap:22px}}@media(max-width:460px){.ds-tabs{gap:18px}.ds-tabs button{font-size:13px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}"
     },
     {
       "name": "Role card",

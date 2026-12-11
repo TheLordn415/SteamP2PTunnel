@@ -174,7 +174,7 @@ The palette follows the familiar Steam navy and cyan relationship, with pale tex
 - **Work Navy** (`surface`): setup forms, role cards, endpoint strips, participant rows, and dialogs.
 - **Raised Blue-Gray** (`raised`): language menu.
 - **Structural Slate** (`line`): role-card edges, tab dividers, and dialog-footer dividers.
-- **Pale Interface Ink** (`ink`): primary text. The shipped source uses this token; the earlier surface brief's darker primary-ink proposal is not a second source of truth.
+- **Pale Interface Ink** (`ink`): primary text.
 - **Supporting Blue-Gray** (`muted`): explanations, field labels, identity, secondary controls, and metadata.
 - **Floating Slate** (`floating-surface`): selected language option and toast fill.
 - **Field Slate** (`field-line`): field borders and scrollbar thumb.
@@ -250,7 +250,7 @@ Compact, familiar actions with a clear hierarchy.
 - **Primary:** cyan fill, dark ink, 5px corners, 10px by 19px padding, and at least 43px height. Hover lightens the fill.
 - **Secondary:** blue-gray fill, pale ink, and a visible border; the same dimensions as primary actions. Hover brightens the fill.
 - **Quiet:** transparent fill, supporting ink, 6px corners, and 9px by 10px padding. Hover adds a tonal fill and stronger ink. Copy and Back actions use cyan text; the participant Kick action uses red.
-- **States:** disabled buttons use 0.48 opacity and the default cursor. Enabled presses scale to 0.975. Primary/secondary fill and transform transitions take 140ms with ease-out.
+- **States:** disabled buttons use 0.48 opacity and the default cursor. During setup requests, `aria-disabled` gives the submit button that treatment while keeping it focusable. Enabled presses scale to 0.975. Primary/secondary fill and transform transitions take 140ms with ease-out.
 - **Focus:** controls share a cyan 2px visible outline. Buttons, links, inputs, and selects place it 4px outside the control. Keep it visible independently of hover.
 
 ### Cards / Containers
@@ -268,13 +268,15 @@ Native inputs and selects remain recognizable inside a dark well.
 
 - **Style:** 44px height, a dark fill, a slate 1px border, 5px corners, and 9px by 12px padding. The prominent host-port input uses 54px height.
 - **Hover / Focus:** the border brightens on hover with a 160ms ease-out transition; focus uses the shared cyan outline and caret.
-- **Error / Disabled:** invalid inputs get a red border through `aria-invalid`; form errors provide text. Disabled fields and selects use 0.5 opacity. The source does not define a separate invalid-select visual rule.
+- **Error / Disabled:** invalid inputs get a red border through `aria-invalid`. Host and Client setup show a localized message directly beneath each invalid port or Lobby ID field and move focus to the first invalid input. If that input already has focus, a live region announces its error. The message and border clear as soon as the value is corrected. Disabled fields and selects use 0.5 opacity.
 
 ### Navigation
 
-The shared header uses the supplied local PNG (`web/assets/logo.png`) beside the readable product name, followed by the language picker, Logs, and Settings actions on every screen. The logo is contained in a 40px square on desktop and a 32px square at 760px and below; the same PNG supplies the browser favicon. Preserve the supplied asset byte-for-byte. The language picker uses local SVG flag assets plus language names; its trigger has an accessible language name when the visible label collapses. Opening moves focus into the options; Escape closes it and restores trigger focus. Logs and Settings retain accessible action names when their visible text collapses.
+The shared header uses the supplied local PNG (`web/assets/logo.png`) beside the readable product name, followed by the language picker, Logs, and Settings actions on every screen. The logo fits in a 40px square on desktop and a 32px square at 760px and below. The same PNG supplies the browser favicon. Preserve the supplied asset byte-for-byte. The language picker pairs local SVG flags with language names and keeps an accessible name when the visible label collapses. The expanded trigger uses the quiet action hover fill. Opening moves focus into the options. Escape closes the picker and restores trigger focus. Logs and Settings retain accessible action names when their visible text collapses.
 
-Settings navigation uses muted text and a cyan underline for the selected tab. It has a roving tab stop with Left/Right, Home, and End behavior; the selected panel is explicitly associated with its tab. There is no separate tab-hover fill in the source. Preserve the shared focus outline.
+Browser view changes scroll to the top and focus the new heading when no dialog is open. Returning from Host or Client setup focuses the corresponding role card. A newly shown view fades in from 0.76 opacity and rises 5px into place over 160ms. The animation runs on view changes and respects reduced motion.
+
+Settings navigation uses muted text, brighter text on hover, and cyan text with an underline for the selected tab. The tab stop moves with Left/Right, Home, and End. Each tab is associated with its panel. Settings opens on Basic and focuses that tab. Selecting a tab returns the scrollable pane to the top. Preserve the shared focus outline.
 
 ### Connection States
 
@@ -296,7 +298,7 @@ Logs reuses the modal treatment with a dark, 5px-corner reading well. The locali
 
 The Logs footer separates a readable scope note from secondary Copy all and primary Save as actions. The bounded recent-record view can show a truncation notice; both actions operate on the entire active file, including previous runs. Busy or unavailable actions are disabled. Inline text reports empty/loading, read errors, and action results; native save cancellation does not show an error.
 
-Runtime notices use inline explanatory text with optional technical details. Toasts are bottom-centered floating utilities and disappear after 4500ms. Progress uses a 32px spinner with a 1s linear rotation; reduced motion disables animations and transitions globally, leaving the explanatory status text available. Motion and focus CSS are preserved in the sidecar because the frontmatter component schema cannot express them.
+Runtime notices use inline explanatory text with optional technical details. Toasts are bottom-centered floating utilities and disappear after 4500ms. Progress uses a 32px spinner with a 1s linear rotation. Create and Join offer Cancel. Shutdown shows the spinner and a message about closing the tunnel. Reduced motion disables animations and transitions globally, leaving the explanatory status text available. Motion and focus CSS are preserved in the sidecar because the frontmatter component schema cannot express them.
 
 ## Do's and Don'ts
 

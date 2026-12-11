@@ -419,6 +419,11 @@ const texts = {
     "Завершение программы…",
     "Завершення програми…",
   ],
+  stoppingHint: [
+    "The application is closing the tunnel.",
+    "Программа закрывает туннель.",
+    "Програма закриває тунель.",
+  ],
   connected: ["Connected", "Подключён", "Підключений"],
   active: ["Active", "Активен", "Активний"],
   connecting: ["Connecting", "Подключение", "Підключення"],
@@ -557,6 +562,11 @@ const texts = {
     "Введите корректный 64-битный Lobby ID, состоящий только из цифр.",
     "Уведіть коректний 64-бітний Lobby ID, що містить лише цифри.",
   ],
+  validationPort: [
+    "Enter a whole port number from 1 to 65535.",
+    "Введите целое число от 1 до 65535.",
+    "Уведіть ціле число від 1 до 65535.",
+  ],
   requestTimeout: [
     "The operation is still pending. Check its status or cancel it.",
     "Операция ещё не завершена. Проверьте её состояние или отмените её.",
@@ -681,11 +691,28 @@ function localize() {
   updateLogState();
 }
 function setView(next) {
+  if (next === view) return;
+  const previous = view;
+  const section = document.querySelector('[data-view="' + next + '"]');
+  const heading = section.querySelector("h1");
   view = next;
-  document.querySelectorAll("[data-view]").forEach((section) => {
-    section.hidden = section.dataset.view !== next;
+  $("setup-announcement").textContent = "";
+  document.querySelectorAll("[data-view]").forEach((panel) => {
+    panel.hidden = panel !== section;
+    panel.classList.toggle("view-enter", panel === section);
   });
+  window.scrollTo({ top: 0, behavior: "instant" });
+  if (document.querySelector("dialog[open]")) return;
+  const returningToRole =
+    next === "choose" && ["host", "client"].includes(previous);
+  const focus = returningToRole ? $("choose-" + previous) : heading;
+  focus.focus({ preventScroll: true });
 }
+document.querySelectorAll("[data-view]").forEach((panel) => {
+  panel.addEventListener("animationend", (event) => {
+    if (event.target === panel) panel.classList.remove("view-enter");
+  });
+});
 function notify(message) {
   $("toast").textContent = message;
   $("toast").hidden = false;
@@ -925,6 +952,11 @@ function render(snapshot) {
     return;
   }
   const phase = snapshot.application.phase;
+  $("progress-title").textContent = t(phase);
+  $("progress-hint").textContent = t(
+    phase === "stopping" ? "stoppingHint" : "progressHint",
+  );
+  $("cancel-operation").hidden = phase === "stopping";
   if (phase !== lastPhase) {
     if (phase === "lobby") setView("lobby");
     else if (["creating", "joining", "stopping"].includes(phase))
@@ -937,7 +969,6 @@ function render(snapshot) {
       setView("choose");
     lastPhase = phase;
   }
-  $("progress-title").textContent = t(phase);
   $("identity").textContent = snapshot.local_user.nickname || "";
   $("runtime-error").hidden = !snapshot.application.error_code;
   $("runtime-error-text").textContent = t(
@@ -1006,16 +1037,57 @@ function populateSetup() {
   $("host-protocol").value = data.config.connection_type;
   $("host-access").value = data.config.lobby_type;
   $("client-port").value = data.config.client_port;
-}
-function validForm(form) {
-  let valid = true;
-  form.querySelectorAll("input,select").forEach((input) => {
-    const good = input.checkValidity();
-    input.setAttribute("aria-invalid", String(!good));
-    valid = valid && good;
+  document.querySelectorAll(".setup-field input").forEach((input) => {
+    showSetupFieldError(input, "");
   });
-  if (!valid) notify(t("invalid_settings"));
-  return valid;
+}
+function validateSetupField(input) {
+  let key = "";
+  if (input.id === "lobby-input") {
+    const id = input.value.trim();
+    if (!/^[1-9][0-9]{0,19}$/.test(id) || BigInt(id) > 18446744073709551615n)
+      key = "validationId";
+  } else if (!input.validity.valid) key = "validationPort";
+  showSetupFieldError(input, key);
+  return !key;
+}
+function showSetupFieldError(input, key) {
+  const error = $(input.id + "-error");
+  if (key) {
+    error.dataset.i18n = key;
+    error.textContent = t(key);
+    input.setAttribute("aria-invalid", "true");
+  } else {
+    delete error.dataset.i18n;
+    error.textContent = "";
+    input.removeAttribute("aria-invalid");
+  }
+  error.hidden = !key;
+}
+function validSetup(form) {
+  const invalid = [...form.querySelectorAll(".setup-field input")].filter(
+    (input) => !validateSetupField(input),
+  )[0];
+  const message =
+    invalid && document.activeElement === invalid
+      ? $(invalid.id + "-error").textContent
+      : "";
+  $("setup-announcement").textContent = message;
+  invalid?.focus();
+  return !invalid;
+}
+async function submitSetup(form, action, payload) {
+  const button = form.querySelector('button[type="submit"]');
+  button.setAttribute("aria-disabled", "true");
+  form.setAttribute("aria-busy", "true");
+  try {
+    await command(action, payload);
+  } catch (error) {
+    showError(error);
+  } finally {
+    form.removeAttribute("aria-busy");
+    button.removeAttribute("aria-disabled");
+  }
 }
 async function goHome() {
   if (!data) {
@@ -1078,7 +1150,11 @@ function openSettings() {
   $("settings-error").hidden = true;
   updateRelays();
   updateSettingsState();
-  if (!$("settings-dialog").open) $("settings-dialog").showModal();
+  if (!$("settings-dialog").open) {
+    $("tab-basic").click();
+    $("settings-dialog").showModal();
+    $("tab-basic").focus();
+  }
 }
 function updateSettingsState() {
   if (!draft || !data) return;
@@ -1193,38 +1269,33 @@ $("home-link").onclick = (event) => {
 document.querySelectorAll("[data-back]").forEach((button) => {
   button.onclick = () => goHome().catch(showError);
 });
-$("host-form").onsubmit = async (event) => {
+document.querySelectorAll(".setup-field input").forEach((input) => {
+  input.addEventListener("input", () => {
+    $("setup-announcement").textContent = "";
+    if (input.hasAttribute("aria-invalid")) validateSetupField(input);
+  });
+});
+$("host-form").onsubmit = (event) => {
   event.preventDefault();
-  if (!data || !validForm(event.target)) return;
+  const form = event.currentTarget;
+  if (!data || form.hasAttribute("aria-busy") || !validSetup(form)) return;
   const config = {
     ...data.config,
     target_port: Number($("host-port").value),
     connection_type: $("host-protocol").value,
     lobby_type: $("host-access").value,
   };
-  try {
-    await command("host", { config, revision: data.config_revision });
-  } catch (error) {
-    showError(error);
-  }
+  submitSetup(form, "host", { config, revision: data.config_revision });
 };
-$("client-form").onsubmit = async (event) => {
+$("client-form").onsubmit = (event) => {
   event.preventDefault();
-  if (!data || !validForm(event.target)) return;
-  const id = $("lobby-input").value.trim();
-  if (!/^[1-9][0-9]{0,19}$/.test(id) || BigInt(id) > 18446744073709551615n) {
-    notify(t("validationId"));
-    return;
-  }
-  try {
-    await command("join", {
-      lobby_id: id,
-      config: { ...data.config, client_port: Number($("client-port").value) },
-      revision: data.config_revision,
-    });
-  } catch (error) {
-    showError(error);
-  }
+  const form = event.currentTarget;
+  if (!data || form.hasAttribute("aria-busy") || !validSetup(form)) return;
+  submitSetup(form, "join", {
+    lobby_id: $("lobby-input").value.trim(),
+    config: { ...data.config, client_port: Number($("client-port").value) },
+    revision: data.config_revision,
+  });
 };
 $("cancel-operation").onclick = () => command("cancel").catch(showError);
 $("leave-lobby").onclick = () => goHome().catch(showError);
@@ -1322,6 +1393,7 @@ document.querySelectorAll("[data-tab]").forEach((button) => {
       tab.tabIndex = active ? 0 : -1;
       $("settings-" + tab.dataset.tab).hidden = !active;
     });
+    document.querySelector(".settings-content").scrollTop = 0;
   };
   button.onkeydown = (event) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
