@@ -674,12 +674,7 @@ class Application::Impl final {
                         start_host();
                     } else {
                         role_ = Command::client;
-                        if (command.action == ControlAction::join)
-                            request_client_join(command.lobby_id);
-                        else {
-                            phase_ = "client";
-                            complete_command();
-                        }
+                        request_client_join(command.lobby_id);
                     }
                 } else if (cancelling) {
                     stop_session();
@@ -884,7 +879,6 @@ class Application::Impl final {
         snapshot.phase = phase_;
         snapshot.error_code = last_error_code_;
         snapshot.error_detail = last_error_detail_;
-        snapshot.pending_lobby_id = pending_invite_;
         snapshot.local_port = client_listeners_ ? client_listeners_->port() : 0U;
         snapshot.busy = join_in_progress_ || lobby_manager_->busy();
         fill_control_snapshot(snapshot);

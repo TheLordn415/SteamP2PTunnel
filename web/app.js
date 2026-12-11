@@ -830,7 +830,7 @@ async function refresh() {
     $("connection-lost").hidden = true;
     $("health-text").textContent = t("upToDate");
     $("health-dot").classList.remove("unavailable");
-  } catch (_) {
+  } catch {
     connectedUI = false;
     $("connection-lost").hidden = false;
     $("health-text").textContent = t("offline");
@@ -1455,7 +1455,7 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
           : $("endpoint").textContent,
       );
       notify(t("copied"));
-    } catch (_) {
+    } catch {
       notify(t("copyFailed"));
     }
   };
@@ -1566,7 +1566,7 @@ async function pollLogs() {
       try {
         const boot = await fetchJSON("/api/bootstrap");
         acceptBootstrap(boot);
-      } catch (_) {
+      } catch {
         logReadError = "offline";
       }
     } else logReadError = texts[error.code] ? error.code : "log_read_failed";
