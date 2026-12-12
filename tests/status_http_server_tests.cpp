@@ -288,6 +288,7 @@ TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {
     REQUIRE(config.at("web_ui_enabled") == false);
     REQUIRE(config.at("web_ui_port") == 9080U);
     REQUIRE(config.at("auto_open_browser") == false);
+    REQUIRE(config.at("tcp_latency_diagnostics") == false);
     REQUIRE_FALSE(config.contains("status_page_enabled"));
     REQUIRE_FALSE(config.contains("status_page_port"));
     REQUIRE_FALSE(config.contains("auto_open_status_page"));

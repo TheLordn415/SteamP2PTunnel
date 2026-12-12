@@ -665,6 +665,19 @@
                 <option value="critical">Critical</option>
               </select></label
             >
+            <div class="wide">
+              <label class="check-label">
+                <input
+                  data-setting="tcp_latency_diagnostics"
+                  type="checkbox"
+                  aria-describedby="tcp-diagnostics-hint"
+                />
+                <span data-i18n="tcp_latency_diagnostics">TCP latency diagnostics</span>
+              </label>
+              <p class="field-hint" id="tcp-diagnostics-hint" data-i18n="tcpDiagnosticsHint">
+                Writes timing measurements to Logs while you play, without reconnecting.
+              </p>
+            </div>
             <label class="check-label wide"
               ><input data-setting="web_ui_enabled" type="checkbox" /><span
                 data-i18n="web_ui_enabled"

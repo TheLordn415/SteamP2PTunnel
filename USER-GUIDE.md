@@ -65,11 +65,14 @@ Language and log level changes keep the connection open. When a network change r
 | **Handshake timeout, seconds** / **Idle timeout, seconds** | Set how long the tunnel allows for connection setup and how long a connection can stay idle. Defaults are 10 and 60 seconds. The idle timeout must be at least the handshake timeout. |
 | **Browser interface port** | Change the local port used by the browser page. The default is `8080`. The browser moves to the new address after applying the change. |
 | **Log level** | Leave **Info** for normal use. Choose **Debug** when investigating a connection problem. |
+| **TCP latency diagnostics** | Enable on both PCs to record TCP timing while you play. Click **Apply** to start or stop recording during a session. |
 | **Enable browser interface in CLI mode** | Applies when starting from the command line. A normal launch from the Start menu or executable always has a browser interface. |
 
 ### Logs and troubleshooting
 
 Open **Logs** next to **Settings**. Use **Pause** or **Jump to latest** to control the live view. The window shows up to 1 MiB of recent entries. **Copy all** and **Save as…** include the full active log file. Changes to the log level are under **Settings → Advanced**.
+
+To investigate lag, enable **Settings → Advanced → TCP latency diagnostics** on the host and client, reproduce the slowdown, and note the time it happened. Use **Logs → Save as…** on both PCs. The `TCP latency` entries show Steam ping, estimated send queue time, and the time spent forwarding game data inside the tunnel. Turn off the option and click **Apply** when you finish.
 
 | If you see this | Try this |
 | --- | --- |
@@ -142,11 +145,14 @@ Open **Logs** next to **Settings**. Use **Pause** or **Jump to latest** to contr
 | **Тайм-аут подключения, секунды** / **Тайм-аут простоя, секунды** | Сколько времени даётся на подключение и сколько соединение может простаивать. По умолчанию 10 и 60 секунд соответственно. Тайм-аут простоя должен быть не меньше тайм-аута подключения. |
 | **Порт браузерного интерфейса** | Локальный порт страницы управления. По умолчанию `8080`. После применения браузер перейдёт на новый адрес. |
 | **Уровень логирования** | Для обычной работы оставьте **«Информация»**. При диагностике соединения выберите **«Отладка»**. |
+| **Диагностика задержек TCP** | Включите на обоих компьютерах, чтобы записывать замеры задержек во время игры. Кнопка **«Применить»** запускает или останавливает запись прямо во время сессии. |
 | **Включать браузерный интерфейс в CLI** | Действует при запуске из командной строки. При обычном запуске из меню «Пуск» или через exe браузерный интерфейс доступен всегда. |
 
 ### Журнал и решение проблем
 
 Откройте **«Журнал»** рядом с **«Настройками»**. Кнопки **«Пауза»** и **«К новым записям»** управляют просмотром. В окне видно до 1 МиБ последних записей. Кнопки **«Скопировать всё»** и **«Сохранить как…»** работают со всем активным файлом журнала. Уровень записи можно изменить в **«Настройки → Дополнительно»**.
+
+Чтобы проверить лаги, включите **«Настройки → Дополнительно → Диагностика задержек TCP»** у хоста и клиента. Воспроизведите лаг и отметьте время, когда он произошёл. На обоих компьютерах используйте **«Журнал → Сохранить как…»**. Строки `TCP latency` покажут пинг Steam, оценку ожидания отправки и время передачи игровых данных внутри туннеля. После проверки выключите опцию и нажмите **«Применить»**.
 
 | Что произошло | Что проверить |
 | --- | --- |

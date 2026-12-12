@@ -20,6 +20,7 @@ TEST_CASE("Settings changes affect only the role that uses them") {
     steam_tunnel::AppConfig before, after;
     after.language = "uk";
     after.log_level = "debug";
+    after.tcp_latency_diagnostics = true;
     REQUIRE_FALSE(steam_tunnel::settings_interrupt_session(before, after, true));
     REQUIRE_FALSE(steam_tunnel::settings_interrupt_session(before, after, false));
     after.client_port++;

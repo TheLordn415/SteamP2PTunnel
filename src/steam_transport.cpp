@@ -267,7 +267,8 @@ SendOutcome SteamTransport::send(const HSteamNetConnection connection,
                               std::to_string(static_cast<int>(result)) + ")");
 }
 
-std::vector<TransportMessage> SteamTransport::receive_messages(const std::size_t max_messages) {
+std::vector<TransportMessage> SteamTransport::receive_messages(const std::size_t max_messages,
+                                                                const bool measure_latency) {
     if (poll_group_ == k_HSteamNetPollGroup_Invalid || max_messages == 0U) {
         return {};
     }
@@ -279,6 +280,10 @@ std::vector<TransportMessage> SteamTransport::receive_messages(const std::size_t
     if (count < 0) {
         throw SteamTransportError("Steam failed to receive P2P messages");
     }
+    const bool timed = measure_latency && count > 0;
+    const auto polled_at = timed ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{};
+    const auto steam_now = timed ? utils_->GetLocalTimestamp() : 0;
 
     std::array<MessagePtr, batch_limit> owned_messages;
     for (int index = 0; index < count; ++index) {
@@ -299,10 +304,19 @@ std::vector<TransportMessage> SteamTransport::receive_messages(const std::size_t
             continue;
         }
         const auto* begin = static_cast<const std::byte*>(message->m_pData);
+        std::optional<TransportReceiveTiming> timing;
+        if (timed) {
+            timing.emplace(polled_at);
+            if (message->m_usecTimeReceived > 0 && message->m_usecTimeReceived <= steam_now) {
+                timing->steam_receive_wait =
+                    std::chrono::microseconds{steam_now - message->m_usecTimeReceived};
+            }
+        }
         result.push_back(TransportMessage{
             .connection = message->m_conn,
             .remote_steam_id = *steam_id,
             .data = std::vector<std::byte>{begin, begin + message->m_cbSize},
+            .timing = timing,
         });
     }
     return result;
@@ -341,6 +355,9 @@ SteamTransport::connection_statistics(const HSteamNetConnection connection) cons
     const auto known_quality = [](const float value) -> std::optional<float> {
         return value >= 0.0F ? std::optional<float>{value} : std::nullopt;
     };
+    const auto queue_time = status.m_usecQueueTime;
+    const bool queue_time_available =
+        queue_time >= 0 && queue_time != std::numeric_limits<SteamNetworkingMicroseconds>::max();
     return ConnectionStatistics{
         .state = status.m_eState,
         .ping_ms = status.m_nPing > 0 ? std::optional<int>{status.m_nPing} : std::nullopt,
@@ -352,6 +369,8 @@ SteamTransport::connection_statistics(const HSteamNetConnection connection) cons
         .outgoing_bytes_per_second = std::max(status.m_flOutBytesPerSec, 0.0F),
         .incoming_bytes_per_second = std::max(status.m_flInBytesPerSec, 0.0F),
         .send_rate_bytes_per_second = std::max(status.m_nSendRateBytesPerSecond, 0),
+        .send_queue_time = queue_time_available ? std::optional{std::chrono::microseconds{queue_time}}
+                                                : std::nullopt,
         .relay_pop = relay_pop,
     };
 }

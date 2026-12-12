@@ -17,5 +17,6 @@
   "web_ui_enabled": true,
   "web_ui_port": 8080,
   "auto_open_browser": true,
-  "log_level": "info"
+  "log_level": "info",
+  "tcp_latency_diagnostics": false
 }

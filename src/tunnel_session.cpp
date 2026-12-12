@@ -164,12 +164,30 @@ void TunnelSession::record_local_udp_drop() noexcept {
     udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
 }
 
-void TunnelSession::receive_wire_message(const std::span<const std::byte> wire_message) {
+void TunnelSession::receive_wire_message(const std::span<const std::byte> wire_message,
+                                        const std::optional<TransportReceiveTiming> timing) {
     std::vector<std::byte> owned{wire_message.begin(), wire_message.end()};
+    const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+    const auto incoming = timing && epoch % 2 != 0 ? std::optional{IncomingTiming{*timing, epoch}}
+                                                   : std::nullopt;
     const std::shared_ptr<TunnelSession> self = shared_from_this();
-    asio::post(strand_, [self, wire_message = std::move(owned)]() mutable {
-        self->handle_wire_message(std::move(wire_message));
+    asio::post(strand_, [self, wire_message = std::move(owned), incoming]() mutable {
+        self->handle_wire_message(std::move(wire_message), incoming);
     });
+}
+
+void TunnelSession::set_tcp_latency_diagnostics(const bool enabled) {
+    std::scoped_lock lock{tcp_latency_mutex_};
+    const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+    if ((epoch % 2 != 0) != enabled) {
+        tcp_latency_samples_ = {};
+        tcp_latency_epoch_.store(epoch + 1, std::memory_order_relaxed);
+    }
+}
+
+TcpLatencySamples TunnelSession::take_tcp_latency_samples() {
+    std::scoped_lock lock{tcp_latency_mutex_};
+    return std::exchange(tcp_latency_samples_, {});
 }
 
 void TunnelSession::transport_disconnected(std::string reason) {
@@ -223,20 +241,21 @@ TunnelSessionStatistics TunnelSession::statistics() const noexcept {
     };
 }
 
-void TunnelSession::handle_wire_message(std::vector<std::byte> wire_message) {
+void TunnelSession::handle_wire_message(std::vector<std::byte> wire_message,
+                                        const std::optional<IncomingTiming>& timing) {
     if (state_ == SessionState::stopped) {
         return;
     }
     try {
         Frame frame = TunnelProtocol::deserialize(wire_message);
         last_incoming_activity_ = std::chrono::steady_clock::now();
-        handle_frame(std::move(frame));
+        handle_frame(std::move(frame), timing);
     } catch (const ProtocolError& error) {
         protocol_violation(error.what());
     }
 }
 
-void TunnelSession::handle_frame(Frame frame) {
+void TunnelSession::handle_frame(Frame frame, const std::optional<IncomingTiming>& timing) {
     switch (frame.type) {
     case FrameType::session_open:
         handle_session_open(frame);
@@ -251,7 +270,7 @@ void TunnelSession::handle_frame(Frame frame) {
         handle_tcp_open_response(frame);
         break;
     case FrameType::tcp_data:
-        handle_tcp_data(std::move(frame));
+        handle_tcp_data(std::move(frame), timing);
         break;
     case FrameType::tcp_close:
         handle_tcp_close(frame);
@@ -374,12 +393,12 @@ void TunnelSession::handle_tcp_open_response(const Frame& frame) {
     begin_tcp_read();
 }
 
-void TunnelSession::handle_tcp_data(Frame frame) {
+void TunnelSession::handle_tcp_data(Frame frame, const std::optional<IncomingTiming>& timing) {
     if (!tcp_active_ || frame.channel_id != tcp_channel_id_) {
         protocol_violation("TCP data references an inactive channel");
         return;
     }
-    enqueue_tcp_write(std::move(frame.payload));
+    enqueue_tcp_write(std::move(frame.payload), timing);
 }
 
 void TunnelSession::handle_tcp_close(const Frame& frame) {
@@ -581,6 +600,11 @@ void TunnelSession::on_tcp_read(const std::error_code& error, const std::size_t 
 }
 
 void TunnelSession::append_tcp_data(const std::span<const std::byte> data) {
+    const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+    const auto read_at = epoch % 2 != 0 ? std::optional{std::chrono::steady_clock::now()}
+                                       : std::nullopt;
+    if (read_at && aggregate_buffer_.empty())
+        batch_timing_ = BatchTiming{*read_at, epoch};
     aggregate_buffer_.insert(aggregate_buffer_.end(), data.begin(), data.end());
     const std::size_t payload_limit =
         std::min(TunnelProtocol::max_tcp_data_payload_size,
@@ -595,6 +619,9 @@ void TunnelSession::append_tcp_data(const std::span<const std::byte> data) {
         if (!send_data(std::move(payload))) {
             return;
         }
+        batch_timing_.reset();
+        if (read_at && !aggregate_buffer_.empty())
+            batch_timing_ = BatchTiming{*read_at, epoch};
     }
 
     if (aggregate_buffer_.empty() || aggregation_timer_active_) {
@@ -620,9 +647,11 @@ void TunnelSession::flush_aggregate() {
     aggregate_buffer_.clear();
     aggregate_buffer_.reserve(TunnelProtocol::max_tcp_data_payload_size);
     static_cast<void>(send_data(std::move(payload)));
+    batch_timing_.reset();
 }
 
-void TunnelSession::enqueue_tcp_write(std::vector<std::byte> data) {
+void TunnelSession::enqueue_tcp_write(std::vector<std::byte> data,
+                                      const std::optional<IncomingTiming>& timing) {
     if (data.empty()) {
         protocol_violation("Received empty TCP data frame");
         return;
@@ -634,7 +663,7 @@ void TunnelSession::enqueue_tcp_write(std::vector<std::byte> data) {
     }
 
     tcp_write_queue_bytes_ += data.size();
-    tcp_write_queue_.push_back(std::make_shared<std::vector<std::byte>>(std::move(data)));
+    tcp_write_queue_.push_back(std::make_shared<TcpWrite>(std::move(data), timing));
     begin_tcp_write();
 }
 
@@ -643,15 +672,18 @@ void TunnelSession::begin_tcp_write() {
         return;
     }
     write_in_progress_ = true;
-    const std::shared_ptr<std::vector<std::byte>> buffer = tcp_write_queue_.front();
+    const auto write = tcp_write_queue_.front();
+    const auto started = write->timing ? std::chrono::steady_clock::now()
+                                       : std::chrono::steady_clock::time_point{};
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     asio::async_write(
-        *tcp_socket_, asio::buffer(*buffer),
+        *tcp_socket_, asio::buffer(write->data),
         asio::bind_executor(
-            strand_, [self, buffer](const std::error_code& error, const std::size_t transferred) {
+            strand_, [self, write, started](const std::error_code& error,
+                                            const std::size_t transferred) {
                 self->write_in_progress_ = false;
-                if (!self->tcp_write_queue_.empty() && self->tcp_write_queue_.front() == buffer) {
-                    self->tcp_write_queue_bytes_ -= buffer->size();
+                if (!self->tcp_write_queue_.empty() && self->tcp_write_queue_.front() == write) {
+                    self->tcp_write_queue_bytes_ -= write->data.size();
                     self->tcp_write_queue_.pop_front();
                 }
                 if (!self->tcp_active_) {
@@ -662,9 +694,29 @@ void TunnelSession::begin_tcp_write() {
                                        portable_error_message("TCP write failed", error), true);
                     return;
                 }
+                if (write->timing)
+                    self->record_tcp_write(*write->timing, started);
                 self->steam_to_tcp_bytes_.fetch_add(transferred, std::memory_order_relaxed);
                 self->begin_tcp_write();
             }));
+}
+
+void TunnelSession::record_tcp_write(const IncomingTiming& timing,
+                                     const std::chrono::steady_clock::time_point started) {
+    const auto finished = std::chrono::steady_clock::now();
+    std::scoped_lock lock{tcp_latency_mutex_};
+    if (timing.epoch != tcp_latency_epoch_.load(std::memory_order_relaxed))
+        return;
+    using std::chrono::duration_cast;
+    using std::chrono::microseconds;
+    tcp_latency_samples_.poll_to_tcp_write.add(
+        duration_cast<microseconds>(started - timing.transport.polled_at));
+    tcp_latency_samples_.tcp_write.add(duration_cast<microseconds>(finished - started));
+    if (const auto wait = timing.transport.steam_receive_wait) {
+        tcp_latency_samples_.steam_receive_wait.add(*wait);
+        tcp_latency_samples_.steam_to_tcp.add(
+            *wait + duration_cast<microseconds>(finished - timing.transport.polled_at));
+    }
 }
 
 void TunnelSession::start_handshake_timeout() {
@@ -753,11 +805,19 @@ bool TunnelSession::send_data(std::vector<std::byte> payload) {
         return false;
     }
 
-    return send_frame(Frame{
+    const bool sent = send_frame(Frame{
         .type = FrameType::tcp_data,
         .channel_id = tcp_channel_id_,
         .payload = std::move(payload),
     });
+    if (sent && batch_timing_) {
+        const auto batch_wait = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - batch_timing_->started);
+        std::scoped_lock lock{tcp_latency_mutex_};
+        if (batch_timing_->epoch == tcp_latency_epoch_.load(std::memory_order_relaxed))
+            tcp_latency_samples_.batch_wait.add(batch_wait);
+    }
+    return sent;
 }
 
 void TunnelSession::protocol_violation(const std::string& reason) {
@@ -801,6 +861,7 @@ void TunnelSession::clear_stream_resources() {
         tcp_socket_.reset();
     }
     aggregate_buffer_.clear();
+    batch_timing_.reset();
     tcp_write_queue_.clear();
     tcp_write_queue_bytes_ = 0U;
     tcp_channel_id_ = 0U;

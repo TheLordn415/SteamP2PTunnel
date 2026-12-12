@@ -24,6 +24,7 @@ TEST_CASE("Missing configuration fields use safe defaults") {
     REQUIRE(config.web_ui_enabled);
     REQUIRE(config.web_ui_port == 8080U);
     REQUIRE(config.auto_open_browser);
+    REQUIRE_FALSE(config.tcp_latency_diagnostics);
     REQUIRE(config.send_queue_mode == "auto");
     REQUIRE(steam_tunnel::effective_queue_limit(config) == 4194304U);
     REQUIRE(config.connection_type == steam_tunnel::ConnectionType::tcp);
@@ -126,7 +127,7 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     std::ostringstream before;
     before << before_input.rdbuf();
     const nlohmann::json document = nlohmann::json::parse(before.str());
-    REQUIRE(document.size() == 19U);
+    REQUIRE(document.size() == 20U);
     REQUIRE_FALSE(document.contains("steam_app_id"));
     REQUIRE_FALSE(document.contains("expected_project_id"));
     REQUIRE(document.contains("lobby_type"));
@@ -150,6 +151,7 @@ TEST_CASE("Missing default configuration is created once and remains unchanged")
     REQUIRE_FALSE(document.contains("status_page_port"));
     REQUIRE_FALSE(document.contains("auto_open_status_page"));
     REQUIRE(document.contains("log_level"));
+    REQUIRE(document.at("tcp_latency_diagnostics") == false);
     steam_tunnel::create_default_config_if_missing(path);
     std::ifstream after_input{path, std::ios::binary};
     std::ostringstream after;
@@ -253,10 +255,14 @@ TEST_CASE("New editable settings reject unsafe values and preserve automatic def
     REQUIRE(steam_tunnel::effective_queue_limit(steam_tunnel::parse_config("{}")) == 4194304U);
     REQUIRE(steam_tunnel::parse_config(R"({"lobby_type":"private","language":"uk"})").language ==
             "uk");
+    const auto diagnostics = steam_tunnel::parse_config(R"({"tcp_latency_diagnostics":true})");
+    REQUIRE(diagnostics.tcp_latency_diagnostics);
+    REQUIRE(steam_tunnel::parse_config(steam_tunnel::serialize_config(diagnostics)) == diagnostics);
     for (const auto text :
          {R"({"relay_mode":"manual"})", R"({"relay_pop":"../iad"})", R"({"language":"xx"})",
           R"({"send_queue_mode":"dynamic"})", R"({"client_port":0})", R"({"steam_app_id":481})",
-          R"({"send_queue_limit_bytes":67108865})", R"({"target_port":18446744073709551615})"}) {
+          R"({"send_queue_limit_bytes":67108865})", R"({"target_port":18446744073709551615})",
+          R"({"tcp_latency_diagnostics":"true"})", R"({"tcp_latency_diagnostics":1})"}) {
         REQUIRE_THROWS_AS(steam_tunnel::parse_config(text), steam_tunnel::ConfigError);
     }
 }

@@ -60,6 +60,24 @@ constexpr auto pop_discovery_timeout = std::chrono::seconds{10};
 constexpr auto pop_retry_delay = std::chrono::seconds{1};
 constexpr auto status_snapshot_interval = std::chrono::seconds{1};
 constexpr auto lobby_health_interval = std::chrono::seconds{1};
+constexpr auto tcp_diagnostics_sample_interval = std::chrono::milliseconds{50};
+constexpr auto tcp_diagnostics_log_interval = std::chrono::seconds{1};
+
+struct SteamLatencySamples {
+    std::optional<int> rtt_ms;
+    LatencySamples send_queue;
+    std::size_t pending_bytes_peak{};
+    std::size_t unacked_bytes_peak{};
+    int send_rate_bytes_per_second{};
+    std::string relay;
+};
+
+std::string latency_ms(const LatencySamples& samples) {
+    if (samples.count == 0)
+        return "n/a";
+    const auto milliseconds = std::chrono::duration<double, std::milli>(samples.peak);
+    return spdlog::fmt_lib::format("{:.2f}", milliseconds.count());
+}
 
 std::string diagnostic_text(std::string value) {
     constexpr std::size_t max_length = 2048U;
@@ -176,8 +194,13 @@ class Application::Impl final {
 
         log_file_ = initialize_logging(config_.log_level);
         logging_initialized_ = true;
+        tcp_diagnostics_logger_ =
+            std::make_unique<spdlog::logger>("tcp-latency", log_file_->sink());
+        tcp_diagnostics_logger_->set_level(spdlog::level::info);
         log_actions_ = std::make_unique<LogActions>(log_file_);
         spdlog::info("Starting Steam P2P Tunnel {}", application_version);
+        if (config_.tcp_latency_diagnostics)
+            set_tcp_latency_diagnostics(true);
         if (desktop_shell_ && !desktop_shell_->tray_available())
             spdlog::warn("Windows Explorer did not accept the tray icon; use the browser to quit");
 
@@ -290,6 +313,9 @@ class Application::Impl final {
             work_guard_->reset();
         io_threads_.clear();
         work_guard_.reset();
+        if (saved_config_.tcp_latency_diagnostics)
+            for (const auto& [connection, session] : sessions_)
+                log_tcp_latency(connection, *session);
         sessions_.clear();
         client_listeners_.reset();
         if (steam_transport_)
@@ -545,7 +571,11 @@ class Application::Impl final {
                 {status_http_server_, std::chrono::steady_clock::now() + std::chrono::seconds{10}});
             status_http_server_ = std::move(server);
         }
+        const bool diagnostics_changed = saved_config_.tcp_latency_diagnostics !=
+                                         next.tcp_latency_diagnostics;
         saved_config_ = next;
+        if (diagnostics_changed)
+            set_tcp_latency_diagnostics(next.tcp_latency_diagnostics);
         if (desktop_shell_)
             desktop_shell_->set_language(next.language);
         ++config_revision_;
@@ -641,6 +671,7 @@ class Application::Impl final {
                         // edited.
                         config_.log_level = next.log_level;
                         config_.language = next.language;
+                        config_.tcp_latency_diagnostics = next.tcp_latency_diagnostics;
                         if (!connected)
                             config_ = next;
                         complete_command();
@@ -1257,6 +1288,7 @@ class Application::Impl final {
                       return listeners ? listeners->try_send_udp(datagram) : SendOutcome::dropped;
                   }}
                 : TunnelSession::UdpDeliveryHandler{});
+        session->set_tcp_latency_diagnostics(saved_config_.tcp_latency_diagnostics);
         return session;
     }
 
@@ -1355,6 +1387,8 @@ class Application::Impl final {
                             const bool allow_client_reconnect) {
         const auto iterator = sessions_.find(connection);
         if (iterator != sessions_.end()) {
+            if (saved_config_.tcp_latency_diagnostics)
+                log_tcp_latency(connection, *iterator->second);
             const TunnelSessionStatistics stats = iterator->second->statistics();
             spdlog::info("Session {} closed: {}; TCP {}/{}, UDP {}/{} bytes, UDP drops {}",
                          steam_runtime_->user_label(iterator->second->remote_steam_id()), reason,
@@ -1633,15 +1667,86 @@ class Application::Impl final {
         }
     }
 
+    void set_tcp_latency_diagnostics(const bool enabled) {
+        for (const auto& [connection, session] : sessions_) {
+            if (!enabled)
+                log_tcp_latency(connection, *session);
+            session->set_tcp_latency_diagnostics(enabled);
+        }
+        steam_latency_samples_.clear();
+        next_tcp_diagnostics_sample_ = {};
+        next_tcp_diagnostics_log_ = std::chrono::steady_clock::now() + tcp_diagnostics_log_interval;
+        tcp_diagnostics_logger_->info("TCP latency diagnostics {}", enabled ? "enabled" : "disabled");
+        tcp_diagnostics_logger_->flush();
+    }
+
+    void log_tcp_latency(const HSteamNetConnection connection, TunnelSession& session) {
+        auto steam = steam_latency_samples_.extract(connection);
+        const auto tcp = session.take_tcp_latency_samples();
+        if (steam.empty() && tcp.batch_wait.count == 0 && tcp.tcp_write.count == 0)
+            return;
+
+        const auto role = role_ == Command::host ? "host" : "client";
+        const auto stats = steam.empty() ? SteamLatencySamples{} : std::move(steam.mapped());
+        const auto rtt = stats.rtt_ms ? std::to_string(*stats.rtt_ms) : "n/a";
+        tcp_diagnostics_logger_->info(
+            "TCP latency role={} peer={} connection={} relay={} steam_rtt_ms={} "
+            "steam_send_queue_peak_ms={} queue_samples={} steam_pending_peak_B={} "
+            "steam_unacked_peak_B={} steam_send_rate_Bps={} "
+            "tcp_batch_peak_ms={} tcp_frames_out={} steam_receive_wait_peak_ms={} "
+            "poll_to_tcp_write_peak_ms={} tcp_write_peak_ms={} steam_to_tcp_peak_ms={} "
+            "tcp_frames_in={} steam_receive_samples={}",
+            role, session.remote_steam_id(), connection, pop_label(stats.relay), rtt,
+            latency_ms(stats.send_queue), stats.send_queue.count, stats.pending_bytes_peak,
+            stats.unacked_bytes_peak, stats.send_rate_bytes_per_second, latency_ms(tcp.batch_wait),
+            tcp.batch_wait.count, latency_ms(tcp.steam_receive_wait), latency_ms(tcp.poll_to_tcp_write),
+            latency_ms(tcp.tcp_write), latency_ms(tcp.steam_to_tcp), tcp.tcp_write.count,
+            tcp.steam_receive_wait.count);
+    }
+
+    void poll_tcp_latency_diagnostics() {
+        if (!saved_config_.tcp_latency_diagnostics || sessions_.empty())
+            return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_tcp_diagnostics_sample_)
+            return;
+        next_tcp_diagnostics_sample_ = now + tcp_diagnostics_sample_interval;
+        for (const auto& [connection, session] : sessions_) {
+            if (session->tcp_state() != ChannelState::active)
+                continue;
+            const auto stats = steam_transport_->connection_statistics(connection);
+            if (!stats)
+                continue;
+            auto& samples = steam_latency_samples_[connection];
+            samples.rtt_ms = stats->ping_ms;
+            if (stats->send_queue_time)
+                samples.send_queue.add(*stats->send_queue_time);
+            samples.pending_bytes_peak = std::max(
+                samples.pending_bytes_peak,
+                stats->pending_reliable_bytes + stats->pending_unreliable_bytes);
+            samples.unacked_bytes_peak = std::max(samples.unacked_bytes_peak,
+                                                  stats->sent_unacknowledged_reliable_bytes);
+            samples.send_rate_bytes_per_second = stats->send_rate_bytes_per_second;
+            samples.relay = stats->relay_pop;
+        }
+        if (now >= next_tcp_diagnostics_log_) {
+            next_tcp_diagnostics_log_ = now + tcp_diagnostics_log_interval;
+            for (const auto& [connection, session] : sessions_)
+                log_tcp_latency(connection, *session);
+            tcp_diagnostics_logger_->flush();
+        }
+    }
+
     void drain_messages() {
         constexpr std::size_t batch_size = 64U;
         constexpr std::size_t max_batches_per_tick = 4U;
         for (std::size_t batch = 0; batch < max_batches_per_tick; ++batch) {
-            std::vector<TransportMessage> messages = steam_transport_->receive_messages(batch_size);
+            std::vector<TransportMessage> messages = steam_transport_->receive_messages(
+                batch_size, saved_config_.tcp_latency_diagnostics);
             for (TransportMessage& message : messages) {
                 const auto session = sessions_.find(message.connection);
                 if (session != sessions_.end()) {
-                    session->second->receive_wire_message(message.data);
+                    session->second->receive_wire_message(message.data, message.timing);
                 } else {
                     steam_transport_->close_connection(
                         message.connection, k_ESteamNetConnectionEnd_App_Generic,
@@ -1728,6 +1833,7 @@ class Application::Impl final {
                 drain_transport_close_requests();
                 drain_client_ready_requests();
                 drain_messages();
+                poll_tcp_latency_diagnostics();
                 poll_lobby_health();
                 if (stop_requested_) {
                     break;
@@ -1810,6 +1916,9 @@ class Application::Impl final {
             work_guard_.reset();
         }
         io_threads_.clear();
+        if (saved_config_.tcp_latency_diagnostics)
+            for (const auto& [connection, session] : sessions_)
+                log_tcp_latency(connection, *session);
         if (steam_transport_)
             steam_transport_->shutdown();
         if (lobby_manager_)
@@ -1827,6 +1936,10 @@ class Application::Impl final {
 
         if (logging_initialized_) {
             spdlog::info("Steam P2P Tunnel stopped");
+            if (tcp_diagnostics_logger_) {
+                tcp_diagnostics_logger_->flush();
+                tcp_diagnostics_logger_.reset();
+            }
             shutdown_logging();
             log_actions_.reset();
             log_file_.reset();
@@ -1838,6 +1951,7 @@ class Application::Impl final {
     bool shutdown_started_{};
     bool logging_initialized_{};
     std::shared_ptr<LogFile> log_file_;
+    std::unique_ptr<spdlog::logger> tcp_diagnostics_logger_;
     std::unique_ptr<LogActions> log_actions_;
     CliOptions options_;
     Command role_{Command::gui};
@@ -1883,6 +1997,9 @@ class Application::Impl final {
     StatusPageOpener status_page_opener_;
     bool status_page_open_pending_{};
     std::unordered_map<HSteamNetConnection, std::shared_ptr<TunnelSession>> sessions_;
+    std::unordered_map<HSteamNetConnection, SteamLatencySamples> steam_latency_samples_;
+    std::chrono::steady_clock::time_point next_tcp_diagnostics_sample_{};
+    std::chrono::steady_clock::time_point next_tcp_diagnostics_log_{};
     std::unordered_map<std::uint64_t, CachedNickname> nickname_cache_;
     std::unordered_set<std::uint64_t> kicked_members_;
     std::atomic<std::shared_ptr<const StatusSnapshot>> status_snapshot_;

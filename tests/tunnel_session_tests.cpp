@@ -451,6 +451,7 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     REQUIRE(outbound_frame.type == steam_tunnel::FrameType::tcp_data);
     REQUIRE(outbound_frame.channel_id == stream_id);
     REQUIRE(outbound_frame.payload == expected_outbound);
+    REQUIRE(session->take_tcp_latency_samples().batch_wait.count == 0);
 
     const std::vector<std::byte> inbound_payload{std::byte{0x10}, std::byte{0x20}, std::byte{0x30}};
     const std::vector<std::byte> inbound_wire =
@@ -470,6 +471,46 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     const steam_tunnel::TunnelSessionStatistics statistics = session->statistics();
     REQUIRE(statistics.tcp_to_steam_bytes == outbound.size());
     REQUIRE(statistics.steam_to_tcp_bytes == inbound_payload.size());
+
+    session->set_tcp_latency_diagnostics(true);
+    asio::write(target_socket, asio::buffer(outbound));
+    const auto timing = [] {
+        return steam_tunnel::TransportReceiveTiming{std::chrono::steady_clock::now(),
+                                                   std::chrono::milliseconds{7}};
+    };
+    session->receive_wire_message(inbound_wire, timing());
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{30});
+
+    const auto measured = session->take_tcp_latency_samples();
+    CHECK(measured.batch_wait.count >= 1);
+    CHECK(measured.steam_receive_wait.count == 1);
+    CHECK(measured.steam_receive_wait.peak == std::chrono::milliseconds{7});
+    CHECK(measured.poll_to_tcp_write.count == 1);
+    CHECK(measured.tcp_write.count == 1);
+    CHECK(measured.steam_to_tcp.peak >= std::chrono::milliseconds{7});
+    CHECK(session->take_tcp_latency_samples().steam_to_tcp.count == 0);
+
+    session->receive_wire_message(inbound_wire, timing());
+    session->set_tcp_latency_diagnostics(false);
+    session->set_tcp_latency_diagnostics(true);
+    session->receive_wire_message(inbound_wire, timing());
+    session->receive_wire_message(inbound_wire, steam_tunnel::TransportReceiveTiming{
+                                                   std::chrono::steady_clock::now(), std::nullopt});
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{30});
+    const auto restarted = session->take_tcp_latency_samples();
+    CHECK(restarted.tcp_write.count == 2);
+    CHECK(restarted.steam_receive_wait.count == 1);
+    CHECK(restarted.steam_to_tcp.count == 1);
+
+    session->set_tcp_latency_diagnostics(false);
+    session->receive_wire_message(inbound_wire, timing());
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{20});
+    CHECK(session->take_tcp_latency_samples().tcp_write.count == 0);
+    CHECK(session->statistics().steam_to_tcp_bytes == 6 * inbound_payload.size());
+    CHECK(session->state() == steam_tunnel::SessionState::active);
 
     session->stop();
     io_context.restart();

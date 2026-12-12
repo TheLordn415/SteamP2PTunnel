@@ -18,7 +18,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::array<std::string_view, 26> allowed_keys{
+constexpr std::array<std::string_view, 28> allowed_keys{
     "steam_app_id",
     "expected_project_id",
     "lobby_type",
@@ -45,12 +45,11 @@ constexpr std::array<std::string_view, 26> allowed_keys{
     "relay_mode",
     "relay_pop",
     "language",
+    "log_level",
+    "tcp_latency_diagnostics",
 };
 
 bool is_allowed_key(const std::string_view key) {
-    if (key == "log_level") {
-        return true;
-    }
     for (const std::string_view allowed : allowed_keys) {
         if (allowed == key) {
             return true;
@@ -154,6 +153,7 @@ Json config_json(const AppConfig& config) {
         {"web_ui_port", config.web_ui_port},
         {"auto_open_browser", config.auto_open_browser},
         {"log_level", config.log_level},
+        {"tcp_latency_diagnostics", config.tcp_latency_diagnostics},
     };
 }
 
@@ -280,6 +280,8 @@ AppConfig parse_config(const std::string_view text) {
         read_bool(object, config_key(object, "auto_open_browser", "auto_open_status_page"),
                   config.auto_open_browser);
     config.log_level = read_string(object, "log_level", std::move(config.log_level));
+    config.tcp_latency_diagnostics =
+        read_bool(object, "tcp_latency_diagnostics", config.tcp_latency_diagnostics);
 
     validate_config(config);
     return config;

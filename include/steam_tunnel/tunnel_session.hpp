@@ -10,6 +10,7 @@
 #include <asio/steady_timer.hpp>
 #include <asio/strand.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -18,6 +19,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -83,6 +85,25 @@ struct TunnelSessionStatistics {
     std::uint64_t udp_dropped_datagrams{};
 };
 
+struct LatencySamples {
+    std::size_t count{};
+    std::chrono::microseconds peak{};
+
+    void add(std::chrono::microseconds elapsed) noexcept {
+        ++count;
+        peak = std::max(peak, elapsed);
+    }
+};
+
+/** @brief Per-interval local TCP timing samples. All clocks are local to this process. */
+struct TcpLatencySamples {
+    LatencySamples batch_wait;
+    LatencySamples steam_receive_wait;
+    LatencySamples poll_to_tcp_write;
+    LatencySamples tcp_write;
+    LatencySamples steam_to_tcp;
+};
+
 /** @brief Bridges one Steam P2P peer with its enabled TCP and UDP channels. */
 class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   public:
@@ -118,7 +139,14 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void record_local_udp_drop() noexcept;
 
     /** @brief Queues one complete Steam wire message for validation and processing. */
-    void receive_wire_message(std::span<const std::byte> wire_message);
+    void receive_wire_message(std::span<const std::byte> wire_message,
+                              std::optional<TransportReceiveTiming> timing = std::nullopt);
+
+    /** @brief Starts or stops timing the current session without changing the tunnel. */
+    void set_tcp_latency_diagnostics(bool enabled);
+
+    /** @brief Takes and clears the local TCP timing samples collected so far. */
+    [[nodiscard]] TcpLatencySamples take_tcp_latency_samples();
 
     /** @brief Stops the session after its Steam connection disappeared. */
     void transport_disconnected(std::string reason);
@@ -139,13 +167,27 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     [[nodiscard]] TunnelSessionStatistics statistics() const noexcept;
 
   private:
-    void handle_wire_message(std::vector<std::byte> wire_message);
-    void handle_frame(Frame frame);
+    struct IncomingTiming {
+        TransportReceiveTiming transport;
+        std::uint64_t epoch;
+    };
+    struct TcpWrite {
+        std::vector<std::byte> data;
+        std::optional<IncomingTiming> timing;
+    };
+    struct BatchTiming {
+        std::chrono::steady_clock::time_point started;
+        std::uint64_t epoch;
+    };
+
+    void handle_wire_message(std::vector<std::byte> wire_message,
+                             const std::optional<IncomingTiming>& timing);
+    void handle_frame(Frame frame, const std::optional<IncomingTiming>& timing);
     void handle_session_open(const Frame& frame);
     void handle_session_open_response(const Frame& frame);
     void handle_tcp_open(const Frame& frame);
     void handle_tcp_open_response(const Frame& frame);
-    void handle_tcp_data(Frame frame);
+    void handle_tcp_data(Frame frame, const std::optional<IncomingTiming>& timing);
     void handle_tcp_close(const Frame& frame);
     void handle_udp_datagram(Frame frame);
     void handle_error(const Frame& frame);
@@ -158,8 +200,10 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void on_tcp_read(const std::error_code& error, std::size_t transferred);
     void append_tcp_data(std::span<const std::byte> data);
     void flush_aggregate();
-    void enqueue_tcp_write(std::vector<std::byte> data);
+    void enqueue_tcp_write(std::vector<std::byte> data, const std::optional<IncomingTiming>& timing);
     void begin_tcp_write();
+    void record_tcp_write(const IncomingTiming& timing,
+                          std::chrono::steady_clock::time_point started);
 
     void start_handshake_timeout();
     void start_health_check();
@@ -195,8 +239,13 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
 
     std::array<std::byte, TunnelProtocol::max_tcp_data_payload_size> read_buffer_{};
     std::vector<std::byte> aggregate_buffer_;
-    std::deque<std::shared_ptr<std::vector<std::byte>>> tcp_write_queue_;
+    std::optional<BatchTiming> batch_timing_;
+    std::deque<std::shared_ptr<TcpWrite>> tcp_write_queue_;
     std::size_t tcp_write_queue_bytes_{};
+    // Odd epochs collect diagnostics. Toggling invalidates samples from in-flight operations.
+    std::atomic_uint64_t tcp_latency_epoch_{};
+    std::mutex tcp_latency_mutex_;
+    TcpLatencySamples tcp_latency_samples_;
     std::uint32_t tcp_channel_id_{};
     std::uint32_t next_tcp_channel_id_{1};
     std::uint64_t next_ping_token_{1};

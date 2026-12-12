@@ -321,6 +321,16 @@ const texts = {
     "Порт браузерного інтерфейсу",
   ],
   log_level: ["Log level", "Уровень логирования", "Рівень журналювання"],
+  tcp_latency_diagnostics: [
+    "TCP latency diagnostics",
+    "Диагностика задержек TCP",
+    "Діагностика затримок TCP",
+  ],
+  tcpDiagnosticsHint: [
+    "Writes timing measurements to Logs while you play, without reconnecting.",
+    "Записывает замеры задержек в журнал во время игры без переподключения.",
+    "Записує вимірювання затримок у журнал під час гри без перепідключення.",
+  ],
   web_ui_enabled: [
     "Enable browser interface in CLI mode",
     "Включать браузерный интерфейс в CLI",

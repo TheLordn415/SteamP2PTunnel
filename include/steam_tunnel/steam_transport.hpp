@@ -73,6 +73,7 @@ struct ConnectionStatistics {
     float outgoing_bytes_per_second{};
     float incoming_bytes_per_second{};
     int send_rate_bytes_per_second{};
+    std::optional<std::chrono::microseconds> send_queue_time;
     std::string relay_pop;
 };
 
@@ -90,6 +91,7 @@ struct TransportMessage {
     HSteamNetConnection connection{k_HSteamNetConnection_Invalid};
     std::uint64_t remote_steam_id{};
     std::vector<std::byte> data;
+    std::optional<TransportReceiveTiming> timing;
 };
 
 /** @brief Owns a P2P listener, connections, poll group, and message I/O. */
@@ -121,7 +123,8 @@ class SteamTransport final {
                                    DeliveryMode mode = DeliveryMode::reliable) const;
 
     /** @brief Drains up to max_messages messages from the shared poll group. */
-    [[nodiscard]] std::vector<TransportMessage> receive_messages(std::size_t max_messages = 32);
+    [[nodiscard]] std::vector<TransportMessage> receive_messages(std::size_t max_messages = 32,
+                                                                 bool measure_latency = false);
 
     /** @brief Returns the current reliable Steam send queue size. */
     [[nodiscard]] std::size_t pending_reliable_bytes(HSteamNetConnection connection) const;

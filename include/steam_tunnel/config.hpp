@@ -49,6 +49,7 @@ struct AppConfig {
     std::uint16_t web_ui_port{8080};
     bool auto_open_browser{true};
     std::string log_level{"info"};
+    bool tcp_latency_diagnostics{false};
 
     [[nodiscard]] bool operator==(const AppConfig&) const = default;
 };
