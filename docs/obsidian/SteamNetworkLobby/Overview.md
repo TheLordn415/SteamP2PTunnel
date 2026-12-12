@@ -55,11 +55,11 @@ Steam Lobby переносит metadata и membership/control events, но не 
 1. production-код `src/` и API-контракты `include/steam_tunnel/`;
 2. тесты `tests/`;
 3. build manifests;
-4. `USER-GUIDE.md`;
+4. `DEVELOPER-GUIDE.md`;
 5. `steam_p2p_tunnel_cpp_tz.md` — исходное ТЗ, местами устаревшее.
 
 > [!warning] Расхождение документации
-> ТЗ описывает раннюю версию протокола. Текущий формат использует версию **2**, 10-байтовый заголовок и отдельные кадры сессии, TCP и UDP. Версия задана в `include/steam_tunnel/tunnel_protocol.hpp`. [Описание протокола](../../../USER-GUIDE.md#протокол-туннеля)
+> ТЗ описывает раннюю версию протокола. Текущий формат использует версию **2**, 10-байтовый заголовок и отдельные кадры сессии, TCP и UDP. Версия задана в `include/steam_tunnel/tunnel_protocol.hpp`. [Описание протокола](../../../DEVELOPER-GUIDE.md#протокол-туннеля)
 
 Связано: [[Architecture]], [[Glossary]], [[Technical Debt]].
 

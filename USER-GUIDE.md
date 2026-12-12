@@ -1,346 +1,157 @@
-# Steam P2P Tunnel 0.4.2 — руководство
+# Steam P2P Tunnel — User Guide
 
-[К обзору проекта](README.md)
+[English](#english) · [Русский](#русский) · [README](README.md)
 
-Steam P2P Tunnel помогает подключить друзей к запущенному у вас серверу игры или приложения. Туннель передаёт TCP и UDP через SteamNetworkingSockets. Игроки входят в лобби по ID или приглашению Steam в зависимости от доступа к лобби. Публичный IP и проброс портов на роутере не требуются.
+## English
 
-Тестовая версия для Windows 10/11 x64 использует AppID `480` (Spacewar). Программа поддерживает управление через браузер и CLI.
+[Get started](#get-started) · [Host or join a lobby](#host-or-join-a-lobby) · [Browser settings](#browser-settings) · [Logs and troubleshooting](#logs-and-troubleshooting)
 
-[Быстрый запуск](#быстрый-запуск) · [Порты](#порты) · [Настройки](#настройки) · [Журнал](#журнал) · [CLI](#команды) · [Сборка](#сборка) · [Диагностика](#диагностика)
+### Get started
 
-## Быстрый запуск
+1. On both Windows PCs, use the same version of Steam P2P Tunnel. Run the Windows installer and open **Steam P2P Tunnel** from the Start menu, or extract the entire portable ZIP to a writable folder and run `steam-tunnel.exe`. [Downloads](https://github.com/TheLordn415/SteamP2PTunnel/releases/tag/0.4.2)
+2. Open Steam and sign in on both PCs. Steam may show the tunnel as **Spacewar**.
+3. The app opens a local browser page with **Host** and **Client**. If the page did not open or you closed it, click the Steam P2P Tunnel icon in the Windows notification area. The tunnel keeps running with the browser closed.
 
-1. Распакуйте одну и ту же версию на обоих компьютерах. Оставьте `steam_api64.dll`, файл `steam_appid.txt` с числом `480` и папку `web/` рядом с `steam-tunnel.exe`.
-2. Запустите Steam на обоих компьютерах и войдите в разные аккаунты. Для лобби «Только друзья» добавьте друг друга в друзья Steam.
-3. Откройте `steam-tunnel.exe`. По умолчанию программа работает без консоли и открывает браузер на странице выбора роли. Если браузер не открылся, нажмите иконку программы в области уведомлений Windows.
+Use the language menu in the top-right corner to switch between English, Russian, and Ukrainian.
 
-### На компьютере хоста
+### Host or join a lobby
 
-1. Запустите игровой сервер.
-2. В интерфейсе туннеля выберите «Хост», укажите порт сервера, его протокол (`TCP`, `UDP` или `BOTH`) и доступ к лобби. Нажмите «Создать лобби».
-3. Для лобби «Только друзья» скопируйте Lobby ID и отправьте другу или пригласите его через список друзей Steam. Для режима «По приглашению» отправьте приглашение через Steam, даже если друг уже знает Lobby ID.
+**On the host PC**
 
-### На компьютере клиента
+1. Start your game server. In the browser, choose **Host** and enter its **Server port**. Pick **TCP**, **UDP**, or **BOTH** according to what your game server uses.
+2. Under **Lobby access**, choose **Friends only** or **By invitation**. Click **Create lobby**.
+3. For a friends-only lobby, share the **Lobby ID** with a Steam friend or send a Steam invite. For an invitation-only lobby, use **Open Steam friends** and send the invite through Steam.
 
-1. Выберите «Клиент». Введите Lobby ID и желаемый локальный порт, затем нажмите «Присоединиться». Если используете приглашение Steam, примите его при запущенном туннеле. Для приглашений используется порт из сохранённых настроек клиента.
-2. Дождитесь появления поля «Адрес для подключения в игре». Скопируйте показанный адрес, например `127.0.0.1:25566`, и введите его в игре на компьютере клиента. Протокол берётся из лобби хоста.
+**On the client PC**
 
-Приглашение в другое лобби во время активной сессии требует подтверждения. Закрытие вкладки оставляет туннель запущенным. Чтобы открыть интерфейс повторно, нажмите иконку в трее или снова запустите `steam-tunnel.exe`. Для завершения выберите соответствующий пункт в меню трея.
+1. Choose **Client**, enter the **Lobby ID** and **Preferred local port**, then click **Join lobby**. You can also accept a Steam invite while the tunnel app is running. In that case the app uses your saved preferred port.
+2. Wait for **Connect your game to** to show an address such as `127.0.0.1:25566`. Copy that address into the game on the client PC. The app takes the protocol from the host's lobby.
 
-## Порты
+The host's **Server port** and each client's **Preferred local port** belong to different computers. Both can be `25565` if that port is free on the client. If the preferred port is in use, the app tries up to 100 higher ports in order, stopping at `65535`. In **BOTH** mode a candidate must be free for TCP and UDP. Use the address shown in the lobby after connecting.
 
-| Порт | Где используется | По умолчанию |
-| --- | --- | ---: |
-| `target_port` | Порт запущенного сервера на стороне хоста | `25565` |
-| `client_port` | Желаемый порт туннеля на компьютере каждого клиента | `25566` |
-| `web_ui_port` | Порт локального браузерного интерфейса | `8080` |
+The lobby shows players, connection state, ping, and traffic. The host can use **Remove** to disconnect a player. **Leave lobby** closes the current tunnel. If the host leaves, all clients disconnect and need a new Lobby ID or invitation. To exit the app, select **Quit application** in the browser or **Quit** in the tray menu.
 
-Например, если сервер хоста работает на `25565`, друг может у себя тоже выбрать `25565`. Если этот порт свободен на компьютере друга, в игре он укажет `127.0.0.1:25565`. Если порт занят, туннель проверит следующие 100 портов по порядку, в этом примере с `25566` по `25665`. Верхняя граница поиска всегда `65535`. В режиме `BOTH` один номер должен быть свободен одновременно для TCP и UDP. Фактический порт появляется в лобби клиента после подключения.
+### Browser settings
 
-## Несколько клиентов
+Click the gear icon in the top-right corner to open **Settings**. Select a tab, change a value, and click **Apply**. Changes are saved on the current PC. The button is enabled when you have valid changes and the app is ready. If another tab saved changes first, click **Reload settings** and make your edits again. Closing the dialog with unsaved changes asks whether to discard them.
 
-Host обслуживает до восьми клиентов, значение ограничивается параметром `max_clients`. Для пяти друзей создаются пять независимых цепочек:
+Language and log level changes keep the connection open. When a network change requires a reconnect, the app asks for confirmation. A client reconnects to the current lobby. A host creates a lobby with a new Lobby ID, and all clients need to rejoin. Active game connections close during either operation.
 
-```text
-Локальные TCP/UDP сокеты Client -> отдельное Steam P2P-соединение
-                              -> TunnelSession Host -> TCP/UDP сокеты целевого сервера
-```
+#### Basic
 
-Все пользователи подключаются к одному `target_host:target_port`, но трафик и состояние изолированы для каждого SteamID. Один Client версии 0.4.2 обслуживает максимум один активный TCP-поток и один локальный UDP endpoint. После закрытия TCP можно подключиться повторно; в `BOTH` UDP продолжает работать независимо.
-
-## Команды
-
-```text
-steam-tunnel.exe [--config PATH]
-steam-tunnel.exe host [--target-host HOST] [--target-port PORT] [--config PATH]
-steam-tunnel.exe client [--lobby ID] [--local-port PORT] [--config PATH]
-steam-tunnel.exe check-steam [--config PATH]
-steam-tunnel.exe version
-steam-tunnel.exe --help
-```
-
-Пример запуска из PowerShell в каталоге приложения. Сначала запустите целевой сервер на хосте.
-
-```powershell
-# Проверка Steam на любом из компьютеров
-.\steam-tunnel.exe check-steam
-
-# На хосте
-.\steam-tunnel.exe host --target-port 25565
-
-# На клиенте. Подставьте Lobby ID из вывода хоста
-.\steam-tunnel.exe client --lobby 109775241234567890
-```
-
-Также можно запустить `client` без `--lobby` и ввести ID в консоли или принять приглашение Steam. Команда `host` выводит Lobby ID и пытается открыть диалог приглашений Steam Overlay. В поставке есть `host.bat` и `client.bat`. Для остановки режима CLI используйте `Ctrl+C`.
-
-`--target-host` и `--target-port` переопределяют адрес сервера для всех выбранных протоколов. `--local-port` проверяет строго указанный порт. В режиме `BOTH` оба сокета должны успешно открыться на одном порту. `--config` можно указывать до или после подкоманды. Переопределения адреса и портов через CLI действуют до завершения процесса.
-
-Параметр запуска Steam `.\steam-tunnel.exe +connect_lobby 109775241234567890` передаёт ID браузерному режиму. Если он уже запущен, ID получает работающий экземпляр.
-
-## Настройки
-
-Откройте «Настройки» в правом верхнем углу. Доступны English, Русский и Українська. В режиме `auto` интерфейс использует предпочтения браузера и выбирает английский, если подходящего языка нет. Кнопка «Применить» доступна после корректного изменения значений.
-
-- **Во время игры.** Язык и уровень логирования применяются без разрыва туннеля. Изменение рабочих сетевых параметров требует подтверждения. Хост создаёт лобби с новым ID, клиент переподключается к текущему лобби и прерывает игровые соединения.
-- **Сохранение.** По умолчанию программа создаёт `config.json` рядом с exe. При запуске существующий файл сохраняется. Применение настроек записывает изменения атомарно и при первой перезаписи создаёт `config.json.bak`. Если запись не удалась, текущая сессия сохраняется. Если файл сохранён, а сетевое действие не удалось, новые настройки остаются на диске.
-- **Другой файл или вкладка.** `--config PATH` выбирает конфигурацию, например `.\steam-tunnel.exe --config C:\Tunnel\config.json`. Родительская папка должна существовать. Если в другой вкладке уже применили настройки, загрузите обновлённые значения перед сохранением своего черновика.
-
-| Параметр | По умолчанию | Назначение |
-| --- | ---: | --- |
-| AppID | `480` | Константа программы; старый ключ `steam_app_id` принимается только со значением 480 |
-| `expected_project_id` | `steam-network-lobby` | Фиксированный маркер для отклонения чужих лобби Spacewar |
-| `lobby_type` | `friends_only` | `friends_only` либо `private` с приглашением Steam |
-| `connection_type` | `TCP` | Строго `TCP`, `UDP` или `BOTH`; отсутствие ключа означает `TCP` |
-| `target_host` | `127.0.0.1` | Общий адрес целевого сервера со стороны Host |
-| `target_port` | `25565` | Общий числовой TCP/UDP-порт целевого сервера |
-| `client_bind_host` | `127.0.0.1` | Фиксированный адрес локального туннеля клиента |
-| `client_port` | `25566` | Желаемый порт; проверяются также следующие 100 портов до 65535 |
-| `language` | `auto` | Язык интерфейса: `auto`, `en`, `ru`, `uk` |
-| `max_clients` | `8` | Число одновременных клиентов, от 1 до 8 |
-| `steam_virtual_port` | `0` | Виртуальный порт SteamNetworkingSockets |
-| `pop_fallback_attempts` | `3` | Число лучших доступных SDR POP, проверяемых после трёх обычных переподключений; от 1 до 10 |
-| `handshake_timeout_seconds` | `10` | Тайм-аут handshake и подключения к целевому серверу |
-| `idle_timeout_seconds` | `60` | Тайм-аут Steam peer и блокировки активного локального UDP endpoint |
-| `send_queue_limit_bytes` | `4194304` | Ручной лимит очереди одного туннеля, 32 КиБ–64 МиБ |
-| `send_queue_mode` | `auto` | `auto`: рекомендуемые 4 МиБ на соединение; `manual`: заданный лимит |
-| `relay_mode` | `auto` | Штатная маршрутизация Steam либо `manual` с выбранным локальным POP |
-| `relay_pop` | пусто | Код локального POP в ручном режиме; ICE отключён, скрытого перехода на Auto нет |
-| `web_ui_enabled` | `true` | Запускает браузерный интерфейс вместе с CLI. В графическом режиме интерфейс доступен всегда |
-| `web_ui_port` | `8080` | TCP-порт интерфейса на обязательном адресе `127.0.0.1` |
-| `auto_open_browser` | `true` | Открывает UI при обычном запуске; в CLI — после создания или проверки Lobby |
-| `log_level` | `info` | `trace`, `debug`, `info`, `warning`, `error` или `critical` |
-
-Образец файла — `config.example.json` в готовой поставке и `config/config.example.json` в репозитории. Приложение отклоняет неизвестные ключи и недопустимые значения до инициализации сети. Порт интерфейса можно изменить в настройках. После сохранения браузер переходит на новый адрес.
-
-### Миграция старой конфигурации
-
-- Из старого диапазона `client_port_range_start` / `client_port_range_end` используется начальный порт. При сохранении программа записывает `client_port`.
-- `status_page_enabled`, `status_page_port` и `auto_open_status_page` соответствуют `web_ui_enabled`, `web_ui_port` и `auto_open_browser`. Указывайте одну версию имени для каждого параметра.
-- Если `send_queue_mode` отсутствует, действует `auto`. Сохранённый `send_queue_limit_bytes` можно использовать, переключившись на `manual`.
-
-### Реле и очередь отправки
-
-В режиме `auto` маршрут выбирает Steam. В `manual` выберите локальный узел Steam (POP). Ping в списке показывает задержку до этого узла. Если узел недоступен, приложение сообщает об ошибке. Повторный выбор узлов после разрыва соединения описан в разделе [«Архитектура»](#архитектура).
-
-Очередь `auto` использует фиксированный лимит 4 МиБ на соединение. Ручной диапазон составляет 32 КиБ–64 МиБ. Буфер Steam включает дополнительный резерв 64 КиБ для управляющих кадров. При перегрузке TCP приостанавливает чтение, а UDP отбрасывает новые датаграммы.
-
-## Сборка
-
-Требуются:
-
-- Windows 10/11 x64;
-- Visual Studio с MSVC и поддержкой C++20;
-- CMake 3.25 или новее;
-- vcpkg;
-- официальный Steamworks SDK.
-
-Steamworks SDK не коммитится в репозиторий. Путь определяется в порядке: CMake-параметр `STEAMWORKS_SDK_PATH`, одноимённая переменная окружения, затем локальная игнорируемая директория `steamworks_sdk/sdk`.
-
-Для автоматической Release-сборки, запуска тестов и подготовки готовой папки `dist` выполните `build.bat`. Обновление поставки сохраняет существующие `config.json`, резервные копии и логи. Скрипт проверяет CMake и Steamworks SDK, а vcpkg ищет сначала через `VCPKG_ROOT`, затем в актуальной установке Visual Studio. Значением `VCPKG_ROOT` должна быть директория vcpkg, а не путь к `vcpkg.cmake`.
-
-Пример сборки через PowerShell с локальным SDK:
-
-```powershell
-cmake -S . -B build -A x64 `
-  "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
-  -DVCPKG_TARGET_TRIPLET=x64-windows-static `
-  -DSTEAM_TUNNEL_BUILD_TESTS=ON
-cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
-cmake --install build --config Release --prefix dist
-```
-
-Если SDK находится в другом месте, добавьте `"-DSTEAMWORKS_SDK_PATH=C:/path/to/steamworks_sdk/sdk"`. Для Debug используется статический `/MTd`, для Release — `/MT`; из сторонних DLL в поставке остаётся только `steam_api64.dll`.
-
-Отдельные группы тестов:
-
-```powershell
-ctest --test-dir build -C Release -L unit --output-on-failure
-ctest --test-dir build -C Release -L integration --output-on-failure
-```
-
-Команда установки формирует содержимое `dist`:
-
-```text
-steam-tunnel.exe
-steam_api64.dll
-steam_appid.txt
-config.example.json
-web/
-  index.html
-  styles.css
-  app.js
-  assets/
-    logo.png
-  flags/
-    en.svg
-    ru.svg
-    uk.svg
-host.bat
-client.bat
-LICENSES.txt
-README.md
-USER-GUIDE.md
-```
-
-### Установщик Windows
-
-1. Выполните `build.bat` и дождитесь успешной Release-сборки и тестов.
-2. Установите [Inno Setup 6.3 или новее](https://jrsoftware.org/isdl.php) и запустите `build-installer.bat`. Скрипт ищет `ISCC.exe` в `PATH` и стандартных каталогах Inno Setup 6. Для нестандартного расположения задайте `INNO_SETUP_ISCC` полным путём до `ISCC.exe`.
-
-Готовый файл появится в `out/installer/` под именем `Steam-P2P-Tunnel-<версия>-windows-x64-setup.exe`. Версия берётся из Release-приложения. Установщик содержит чистую поставку, созданную CMake. Персональные файлы из `dist/` в неё не попадают.
-
-Мастер устанавливает приложение для текущего пользователя без запроса прав администратора. По умолчанию он предлагает `%LOCALAPPDATA%\Programs\Steam P2P Tunnel`. При первой установке можно выбрать другую папку с правом записи. При обновлении мастер использует прежний каталог. Ярлык появляется в меню «Пуск», а ярлык на рабочем столе и запуск после установки можно выбрать в мастере.
-
-Перед повторной установкой или удалением завершите Steam P2P Tunnel через меню трея. При использовании CLI завершите его через `Ctrl+C`. Удаление доступно в списке установленных приложений Windows. Настройки, резервная копия и логи остаются в папке приложения.
-
-## Архитектура
-
-Главный поток инициализирует Steamworks, обрабатывает Steam callbacks и управляет Lobby/P2P-соединениями. Два потока Asio выполняют TCP/UDP I/O, DNS-разрешение, таймеры и операции `TunnelSession`. Сетевые операции не блокируют callback-поток Steam.
-
-Главный поток раз в секунду формирует неизменяемый снимок состояния. Отдельный HTTP-поток читает только атомарно опубликованный снимок и передаёт типизированные команды через ограниченную очередь. Он не обращается к Steam API, Lobby или активным `TunnelSession`. HTTP-трафик остаётся на loopback и не передаётся друзьям через P2P.
-
-Host создаёт Friends Only либо Private Lobby и публикует metadata: `project_id`, версии протокола и приложения, тип туннеля, виртуальный порт, SteamID владельца, состояние, криптографический 128-битный `session_nonce` и лимит клиентов. P2P-запрос разрешается только участнику текущего Lobby и только в пределах лимита.
-
-Локальное членство и владелец Lobby проверяются после каждого membership callback и дополнительно раз в секунду. Если Steam удалил локального пользователя или передал ownership, сетевые ресурсы закрываются. GUI показывает ошибку и позволяет повторить действие; CLI завершается с ошибкой. Ownership старого Lobby автоматически не восстанавливается: Host создаёт новое лобби и передаёт клиентам новый ID. Завершение сетевых обработчиков предшествует повторному использованию портов; поздние callbacks отменённого входа не восстанавливают сессию.
-
-Client проверяет metadata и владельца Lobby, принимает поддерживаемые протокол и виртуальный порт Host, затем открывает нужные listeners только на `127.0.0.1`. В `BOTH` TCP и UDP обязаны занять один кандидат; частичный bind откатывается. При разрыве P2P выполняются три попытки переподключения с задержками 1, 2 и 4 секунды. В Auto при их неудаче Client получает список Steam Datagram Relay POP, сортирует доступные кластеры по ping и проверяет до `pop_fallback_attempts` лучших без сохранения результата на диск. В Manual выбранный POP сохраняется, fallback отключён.
-
-Ошибки P2P записываются вместе с состояниями соединения, числовым `end_reason`, символическим названием причины, диагностикой Steam и известными relay POP. Пользователи в сетевых логах отображаются как `SteamID (nickname)`; недоступный Steam nickname заменяется на `unknown`.
-
-## Протокол туннеля
-
-Wire protocol версии `2` использует 10-байтовый заголовок в network byte order: версия (1 байт), тип (1 байт), `channel_id` (4 байта), размер payload (4 байта). Кадры: `session_open`, `session_open_response`, `tcp_open`, `tcp_open_response`, `tcp_data`, `tcp_close`, `udp_datagram`, `ping`, `pong`, `error`. Session-кадры используют канал `0`, TCP — выделяемый ненулевой ID, единственный UDP-канал — ID `1`.
-
-Session handshake сверяет версию приложения, `connection_type` и случайный nonce текущего Lobby. TCP и все служебные кадры отправляются reliable; одна UDP-датаграмма соответствует одному кадру `udp_datagram` с `UnreliableNoDelay`. TCP payload ограничен 32 КиБ и может агрегироваться до 2 мс. UDP payload допускает размер от 0 до 65 507 байт, не агрегируется и не дробится. Ожидаемый UDP drop при перегрузке Steam учитывается в статистике и не закрывает peer-сессию. Heartbeat отправляется через 15 секунд без входящего трафика либо через треть idle timeout, если она меньше; idle timeout задаётся конфигурацией.
-
-Приложение 0.4.2 сохраняет protocol `2`, но строгая проверка полной версии делает его несовместимым с 0.4.1 и более старыми сборками. В `BOTH` закрытие TCP освобождает только TCP-подканал, а ошибка локального UDP-сокета не закрывает TCP; ошибка общего Steam P2P-соединения закрывает оба.
-
-## Браузерный интерфейс
-
-При запуске Host или Client приложение выводит локальный адрес:
-
-```text
-Status page: http://127.0.0.1:8080/
-```
-
-По умолчанию Host открывает этот адрес в системном браузере после успешного создания Lobby, а Client — после входа и проверки metadata и владельца Lobby. Открытие выполняется не более одного раза за запуск, поэтому P2P-reconnect не создаёт новые вкладки. Чтобы оставить страницу включённой, но открывать её вручную, задайте `"auto_open_browser": false`. Ошибка запуска браузера записывается как предупреждение и не останавливает туннель.
-
-Status schema версии `2` показывает тип соединения, отдельные состояния TCP/UDP, reliable/unreliable очереди Steam, отдельные TCP/UDP байты, число UDP-датаграмм и drops. Общие `bytes_sent`/`bytes_received` остаются суммой для совместимости.
-
-Host видит ping каждого подключённого Client до Host. Client имеет одно P2P-соединение с Host и поэтому видит измеряемый ping только для Host. Неизвестные метрики отображаются прочерком до получения данных от SteamNetworkingSockets.
-
-Хост может исключить участника из списка игроков. После подтверждения хост закрывает его P2P-туннель и блокирует повторное подключение этого SteamID к текущей сессии. Клиент версии 0.4.2 получает запрос владельца и выходит из лобби. Устаревший или изменённый клиент может остаться в списке участников Steam, при этом доступ к туннелю блокируется до завершения сессии хоста.
-
-Сервер страницы всегда привязан только к `127.0.0.1` и не использует CDN. Команды проверяют Host, Origin, токен текущего HTTP-сервера, размер запроса и время чтения. Кик доступен только владельцу для участника текущего Lobby; удалить самого владельца нельзя. Интерфейс хранится рядом с exe в папке `web`: `index.html`, `styles.css`, `app.js` и локальные SVG-флаги в `flags`. CMake копирует эту папку после сборки и добавляет её в Release-пакет.
-
-HTML, CSS и JS загружаются при запуске HTTP-сервера. После их редактирования перезапустите приложение. Раздаются только известные маршруты, включая три SVG-флага и `assets/logo.png` (до 4 МиБ); произвольные пути к файлам не поддерживаются. Папку `web` нельзя удалять из поставки, пока интерфейс включён. Предоставленный логотип используется в шапке и favicon; `resources/windows/logo.ico` встраивается при сборке в exe и используется в трее без внешнего ICO-файла.
-
-Обновление JSON раз в секунду происходит через loopback и сохраняет ввод и фокус. В CLI HTTP можно отключить через `"web_ui_enabled": false`. В GUI он обязателен; если сохранённый порт занят при запуске, выбирается свободный порт.
-
-## Журнал
-
-Кнопка «Журнал» рядом с настройками доступна на каждом экране. Окно показывает активный файл `logs/steam-tunnel-YYYY-MM-DD.log`, включая записи предыдущих запусков, писавших в тот же файл. Путь `logs/` отсчитывается от рабочей папки, из которой запустили программу. При запуске через `host.bat` или `client.bat` это папка с exe. Новые записи видны сразу после очередного чтения журнала.
-
-Обновление выполняется каждые 500 мс, пока окно открыто, вкладка видима и не нажата «Пауза». Прокрутка вверх отключает следование за новыми строками; выделение текста приостанавливает обновления, сохраняя выделение. «К новым записям» возвращает актуальные записи и автоматическую прокрутку. Размер просмотра ограничен последним 1 МиБ текста; при пропуске старых записей появляется пояснение. HTML-подобные строки отображаются как обычный текст.
-
-«Скопировать всё» копирует весь снимок активного файла в Unicode-буфер Windows. «Сохранить как…» открывает системный диалог Windows с предложенным именем по дате и времени. Эти действия включают полный файл независимо от ограничения просмотра. Граница снимка фиксируется до открытия диалога или копирования; новые записи продолжают поступать в исходный файл. Одновременно выполняется одна операция экспорта, на отдельном STA-потоке, поэтому открытый диалог не останавливает Steam callbacks, туннель или применение настроек. Для ожидания диалога нет ограничения в 120 секунд; «Отмена» завершает операцию без ошибки.
-
-Сохранение поддерживает кириллические пути, подтверждает перезапись и защищает активный файл и его жёсткие ссылки. Данные записываются во временный файл рядом с выбранным назначением. Файл назначения заменяется только после успешной записи. Если копирование не удалось, сохраните журнал через «Сохранить как…». Завершение программы закрывает диалог сохранения.
-
-Для диагностики временно выберите уровень `debug`. Уровень `trace` также пишет успешную пересылку каждой UDP-датаграммы, поэтому файл может быстро расти. Одинаковые ошибки UDP выводятся не чаще одного раза за 30 секунд вместе с числом подавленных повторов.
-
-## Ограничения Spacewar/AppID 480
-
-- Steam показывает игру и приглашения как Spacewar, а не Steam P2P Tunnel.
-- Оба пользователя должны вручную запустить `steam-tunnel.exe` до отправки или принятия приглашения.
-- Принятие приглашения не гарантирует и в этом прототипе не обеспечивает автоматический запуск `steam-tunnel.exe`.
-- `steam_appid.txt` с единственной строкой `480` обязателен рядом с `.exe`.
-- Публичный поиск всех Lobby AppID 480 намеренно не используется; доступны приглашение и известный Lobby ID.
-- Прототип предназначен только для тестирования и не является самостоятельным Steam-релизом.
-- Версия 0.4.2 поддерживает Windows x64, `TCP`, `UDP` и `BOTH`, один общий целевой порт, максимум один активный TCP-поток и один локальный UDP endpoint на Client.
-- UDP broadcast/multicast, LAN discovery, несколько локальных UDP endpoint одновременно, несколько целевых портов, протокол-зависимый разбор игровых пакетов, системная служба и публикация в Steam не поддерживаются.
-- Первый локальный UDP-отправитель блокирует ассоциацию до `idle_timeout_seconds` с момента его последней датаграммы; пакеты других endpoint в этот период отбрасываются.
-- UDP `connect` на Host проверяет корректность адреса назначения, но не гарантирует, что игровой сервер действительно запущен и отвечает.
-
-## Ручная проверка
-
-Полная проверка Steam требует двух компьютеров или двух независимых Steam-сессий с разными аккаунтами:
-
-1. На обоих компьютерах выполните `check-steam` и проверьте AppID 480.
-2. По очереди задайте `connection_type` равным `TCP`, `UDP` и `BOTH`, запустите соответствующий echo/игровой сервер и Host; сохраните Lobby ID.
-3. Заранее запустите Client и проверьте вход сначала через Steam Overlay, затем отдельно через `--lobby`.
-4. Для каждого режима проверьте обмен в обоих направлениях; для `BOTH` убедитесь, что TCP и UDP используют один числовой порт одновременно.
-5. Проверьте повторное TCP-подключение, потерю/переупорядочивание UDP, продолжение UDP после закрытия TCP и продолжение TCP после ошибки UDP.
-6. Подключите минимум два Client одновременно; для целевого сценария проверьте пять.
-7. Завершите Client, Host и целевой сервер по очереди и убедитесь, что остальные сессии не зависают.
-8. Проверьте занятые TCP/UDP-порты диапазона, атомарный bind `BOTH`, недоступный target и смену локального UDP endpoint после idle timeout.
-9. Откройте локальную страницу Host и Client, проверьте состав Lobby, состояния и обновление ping без перезапуска страницы.
-10. На странице Host исключите Client: его туннель должен закрыться, GUI — показать ошибку без завершения процесса, повторное подключение того же SteamID к текущей сессии Host — отклониться. CLI Client завершается с ошибкой.
-11. Отключите сеть Host и дождитесь локального `Disconnected`: старый P2P listener не должен принимать reconnect; после восстановления создайте новое лобби. В CLI процесс завершается с кодом `1`.
-12. Проверьте Friends Only и Private, принятие приглашения при активной сессии, автоматическое принятие протокола Host, ручной POP и отсутствие скрытого fallback. После изменения сети Host подтвердите новый Lobby ID и подключите клиентов заново.
-
-Автоматические тесты используют loopback TCP/UDP и тестовый транспорт. Steam Relay, Overlay и передачу трафика целевого приложения проверяйте на двух реальных Steam-аккаунтах.
-
-<details>
-<summary>Результаты проверок браузерного управления и журнала в октябре 2026 года</summary>
-
-**Браузерное управление, 16 октября 2026 года**
-
-- Release-сборка MSVC: успешно; CTest: **114/114** (77 unit, 35 integration, 2 smoke).
-- Проверены миграция и атомарная запись, конкурентное первое создание, блокировка файла с последующим повтором, границы очередей, короткий idle timeout, loopback TCP/UDP, HTTP-защита и фрагментированные запросы.
-- Браузерные сценарии Host/Client, три языка, фактические изменения черновика, конфликт вкладок и узкое окно 390 px проверены с `steam_tunnel_ui_fixture`; данные и соединения в нём симулируются. Проверка доступности после исправлений: ноль нарушений; таблица прокручивается с клавиатуры.
-- Для новых имён настроек проверены чтение старого конфига, сохранение с резервной копией, выдача через API и применение из браузера. Без явного `send_queue_mode` выбирается Auto; сохранённый Manual сохраняется.
-- Настоящий exe проверен без доступного Steam: UI остаётся работоспособным, конфигурация по кириллическому пути сохраняется, порт управления меняется, завершение через API возвращает код 0. Нативные тесты проверяют передачу активации с 64-битным ID, повторное открытие и отсутствие блокировки цикла открытым меню трея.
-- Установленная поставка проверена на наличие exe, DLL, AppID, страниц и трёх флагов; хеши всех шести web-файлов совпадают с исходниками, `version` и `--help` работают из папки поставки.
-- **Не выполнена проверка между двумя реальными Steam-аккаунтами:** перенос TCP/UDP через SDR, Friends Only/Private, приглашения, поздние Steam callbacks, ручной POP и новый ID после пересоздания хоста. Для неё используйте сценарий выше; fixture не подтверждает эти интеграции.
-
-**Логотипы и журнал, 18 октября 2026 года**
-
-- Release-сборка MSVC успешна. Из 123 CTest-проверок **122 прошли, 1 пропущена**, ошибок нет: среда не разрешает создать отдельную оконную станцию для изолированного теста буфера обмена. Этот тест не заменяет содержимое пользовательского буфера.
-- Проверены встроенный ресурс иконки на размерах 16/20/24/32/48 px, раздача PNG размером более 1 МиБ, защита HTTP журнала, URL-кодированный курсор, порции UTF-8, накопленные записи и сброс после обнуления файла. Полный экспорт снимка размером более 2 МиБ проверен отдельно от ограничения просмотра, включая кириллическое имя, перезапись, отказ записи, защиту исходного файла и жёстких ссылок.
-- В браузере проверены EN/RU/UK, 390 px, пауза и возобновление, остановка следования при прокрутке, сохранение выделения, повторное открытие, возврат фокуса по Escape, reduced motion и освобождение ожидающей операции после смены токена процесса. Большой файл ограничен размером просмотра; HTML-подобные строки остаются текстом. Axe: ноль нарушений; автоматическая проверка контраста прокручиваемого `pre` требует ручного уточнения, измеренный контраст текста — 13,78:1.
-- Пользователь вручную подтвердил открытие настоящего `IFileSaveDialog`, сохранение файла «Журнал-проверка.log», читаемую кириллицу, отмену без ошибки и вставку текста после «Скопировать всё». Проверка выполнялась через UI fixture с реальными файловыми операциями Windows; Steam-соединения в fixture симулируются.
-- Установленные `dist` и `build/browser-ui-release` проверены: exe и все семь web-файлов совпадают со сборкой, `config.json` сохранён, `version` и `--help` работают. В готовом exe присутствует группа иконки 101 и бинарный ресурс ICON; внешний ICO не требуется.
-- Перезапуск Explorer и визуальная проверка трея при смене DPI вручную не выполнялись. Существующие проверки между двумя Steam-аккаунтами остаются отдельным этапом.
-
-</details>
-
-## Диагностика
-
-- `steam_appid.txt is missing` — положите рядом с `steam-tunnel.exe` файл `steam_appid.txt` со строкой `480`.
-- Ошибка `SteamAPI_Init` — запустите Steam, войдите в аккаунт и повторите `check-steam`.
-- Клиент не видит приглашение — запустите туннель у клиента и повторно отправьте приглашение через Steam. В лобби «Только друзья» можно присоединиться по Lobby ID. В CLI для этого есть `--lobby`.
-- `Target TCP server unavailable` — проверьте адрес/порт на Host и что сервер слушает TCP.
-- `Target UDP endpoint unavailable` — проверьте синтаксис/разрешение `target_host`; успешный UDP connect сам по себе не подтверждает доступность сервера.
-- Не найден свободный порт клиента — измените желаемый порт. Если вы указали `--local-port`, освобождайте именно этот порт или выберите другой. Для `BOTH` он должен быть свободен у обоих протоколов.
-- `Cannot start the local status HTTP server` — освободите порт интерфейса или измените `web_ui_port` в `config.json`. В CLI интерфейс также можно отключить через `web_ui_enabled`.
-- `Status page asset is missing or unreadable` — восстановите папку `web` рядом с `steam-tunnel.exe` из Release-пакета.
-- `Cannot show the tray menu` — в ранней браузерной сборке повторный ПКМ мог пересоздать ещё активное меню и вызвать ошибку Windows 1446. Обновлённая сборка сохраняет уже открытое меню; после закрытия его можно открыть снова. При других сбоях сообщение содержит код Windows.
-- Меню трея перекрывается панелью задач — обновите сборку: окно-владелец теперь активируется и поднимается на время показа меню, затем снова скрывается. Оно имеет нулевой размер и не создаёт кнопку на панели задач. Нативный тест проверяет порядок окон относительно другого окна «поверх остальных».
-- `Local Host left Steam Lobby` или `Steam Lobby ownership check failed` — Steam удалил локального владельца либо передал ownership; перезапустите Host и используйте новый Lobby ID.
-- Подробности ошибок доступны в разделе [«Журнал»](#журнал).
-
-## Локальный HTTP API
-
-API доступен на `127.0.0.1`.
-
-| Запрос | Результат |
+| Setting | What to choose |
 | --- | --- |
-| `GET /api/bootstrap` | Снимок состояния и токен текущего HTTP-сервера |
-| `GET /api/status` | Последний опубликованный снимок состояния |
-| `GET /api/config` | Настройки и их ревизия |
-| `GET /api/relays` | Список узлов Steam и состояние измерения |
-| `GET /api/logs?cursor=…` | Очередная порция активного журнала |
-| `POST /api/commands` | Постановка команды в очередь |
+| **Language** | Pick English, Russian, or Ukrainian, or select **Browser language** to follow your browser's preference. |
+| **Lobby access** | **Friends only** allows Steam friends to join by ID. **By invitation** requires a Steam invite. |
+| **Server port** | Set the port used by the game server on the host PC. The default is `25565`. |
+| **Host protocol** | Choose **TCP**, **UDP**, or **BOTH** to match your server. |
+| **Preferred local port** | Set the client's preferred local port. The default is `25566`. |
+| **Maximum clients** | Set how many clients can join the host at once, from 1 to 8. The default is 8. |
+| **Open browser at startup** | Turn this off if you prefer to open the browser page from the tray. |
 
-`POST /api/commands` принимает JSON с `action` и уникальным строковым `id`. Передайте `Origin` с адресом интерфейса и `X-Steam-Tunnel-Token` с текущим токеном. Ответ `202` означает, что команда принята в очередь. Окончательный результат доступен в `operations` по тому же `id`. Поддерживаются `host`, `client`, `join`, `apply`, `leave`, `cancel`, `relays`, `retry_steam`, `kick`, `decline_invite`, `shutdown`, `copy_logs` и `save_logs`.
+#### Network
 
-При изменении настроек передайте `config` и `revision`, взятый из `config_revision` снимка. Передайте `"confirmed": true` при переходе в другую роль или лобби из активного лобби, а также при применении сетевых настроек, требующих перезапуска сессии. Для `join` и `kick` передайте `lobby_id` строкой, чтобы сохранить точность 64-битного ID. После смены HTTP-порта старый адрес до 10 секунд публикует новый адрес в `ui_url`.
+- **Routing.** Leave **Auto — Steam routing** selected to let Steam choose the route. To choose a relay for this PC, select **Manual**, click **Refresh relay measurements** if needed, then pick a **Local relay POP** and click **Apply**. If Steam cannot reach the selected relay, choose another one or switch back to **Auto**.
+- **Reading relay values.** The ping next to a relay in Settings measures the time from this PC to that relay. Lobby **Ping** measures the connection to the other player. The lobby's **Relay** column shows the relay Steam reports for your side of that connection, even in the other player's row. It can stay the same when your friend changes their own relay. Your friend can see the new result on their PC after reconnecting.
+- **Queue limit per connection.** Leave **Auto — recommended 4 MiB** for normal play. To change the amount of data that can wait to be sent, select **Manual** and enter a **Manual limit** between 32 KiB and 64 MiB using the unit dropdown.
 
-Первый запрос журнала выполняется без `cursor`. Ответ содержит `filename`, `text`, `next_cursor`, `reset` и `truncated`. Для следующего запроса передайте `next_cursor` с URL-кодированием. Размер порции текста ограничен 256 КиБ. Передайте локальный `Host` и `X-Steam-Tunnel-Token`. Если передан `Origin`, он должен совпасть с адресом интерфейса. Экспорт выполняется отдельно, его результат доступен в `operations`, а занятость отражается в `log_operation_busy`.
+#### Advanced
 
-## Лицензии компонентов
+| Setting | When to change it |
+| --- | --- |
+| **Target server address** | Keep `127.0.0.1` when the game server runs on the host PC. For a server reachable from the host at a different address, enter its hostname or IP here and set its port under **Basic**. |
+| **Host virtual Steam port** | Leave at `0` unless your setup requires a specific Steam virtual port. |
+| **Auto relay fallback attempts** | Controls how many alternative Steam relay locations the client can try in **Auto** after ordinary reconnect attempts fail. The default is 3. |
+| **Handshake timeout, seconds** / **Idle timeout, seconds** | Set how long the tunnel allows for connection setup and how long a connection can stay idle. Defaults are 10 and 60 seconds. The idle timeout must be at least the handshake timeout. |
+| **Browser interface port** | Change the local port used by the browser page. The default is `8080`. The browser moves to the new address after applying the change. |
+| **Log level** | Leave **Info** for normal use. Choose **Debug** when investigating a connection problem. |
+| **Enable browser interface in CLI mode** | Applies when starting from the command line. A normal launch from the Start menu or executable always has a browser interface. |
 
-Сторонние компоненты и условия их лицензий перечислены в [LICENSES.txt](LICENSES.txt).
+### Logs and troubleshooting
+
+Open **Logs** next to **Settings**. Use **Pause** or **Jump to latest** to control the live view. The window shows up to 1 MiB of recent entries. **Copy all** and **Save as…** include the full active log file. Changes to the log level are under **Settings → Advanced**.
+
+| If you see this | Try this |
+| --- | --- |
+| The browser page does not open or has lost its connection | Click the tray icon to reopen the correct address. Start the app again if the icon is gone. |
+| Steam is unavailable | Open Steam, sign in, and click **Retry Steam** in the browser. |
+| The invite did not arrive or the lobby ID fails | Check that both players are on the same version and that the client's tunnel is running. For an invitation-only lobby, ask the host to resend the invite through Steam. |
+| The lobby connected, but the game cannot join | On the client, use the exact address under **Connect your game to**. On the host, check that the game server is running and that **Server port** and **Host protocol** match it. |
+| The client cannot open a local port | Choose another **Preferred local port**. For **BOTH**, the port must be available for TCP and UDP. |
+
+## Русский
+
+[Первый запуск](#первый-запуск) · [Создание лобби и подключение](#создание-лобби-и-подключение) · [Настройки в браузере](#настройки-в-браузере) · [Журнал и решение проблем](#журнал-и-решение-проблем)
+
+### Первый запуск
+
+1. На обоих компьютерах с Windows используйте одинаковую версию Steam P2P Tunnel. Запустите установщик Windows и откройте **Steam P2P Tunnel** из меню «Пуск» или распакуйте весь portable ZIP в папку с правом записи и запустите `steam-tunnel.exe`. [Скачать приложение](https://github.com/TheLordn415/SteamP2PTunnel/releases/tag/0.4.2)
+2. Откройте Steam и войдите в аккаунт на обоих компьютерах. В Steam туннель может отображаться как **Spacewar**.
+3. Приложение открывает локальную страницу в браузере с выбором **«Хост»** или **«Клиент»**. Если страница не открылась или вы её закрыли, нажмите значок Steam P2P Tunnel в области уведомлений Windows. Туннель продолжает работать при закрытом браузере.
+
+Язык интерфейса можно переключить в правом верхнем углу страницы. Доступны английский, русский и украинский.
+
+### Создание лобби и подключение
+
+**На компьютере хоста**
+
+1. Запустите игровой сервер. В браузере выберите **«Хост»** и укажите **«Порт сервера»**. В поле **«Протокол хоста»** выберите **TCP**, **UDP** или **BOTH** в зависимости от сервера.
+2. В поле **«Доступ к лобби»** выберите **«Только друзья»** или **«По приглашению»**, затем нажмите **«Создать лобби»**.
+3. Для лобби «Только друзья» передайте другу **Lobby ID** или отправьте приглашение Steam. Для закрытого лобби нажмите **«Открыть друзей Steam»** и отправьте приглашение через Steam.
+
+**На компьютере клиента**
+
+1. Выберите **«Клиент»**, введите **Lobby ID** и **«Желаемый локальный порт»**, затем нажмите **«Присоединиться»**. Можно также принять приглашение в Steam при запущенном туннеле. В этом случае используется сохранённый желаемый порт.
+2. Дождитесь, пока в поле **«Адрес для подключения в игре»** появится адрес, например `127.0.0.1:25566`. Скопируйте его и введите в игре на компьютере клиента. Протокол приложение берёт из лобби хоста.
+
+**«Порт сервера»** хоста и **«Желаемый локальный порт»** клиента относятся к разным компьютерам. Оба могут быть `25565`, если на компьютере клиента этот порт свободен. Если желаемый порт занят, программа по порядку проверяет до 100 следующих портов до `65535` включительно. Для **BOTH** один номер должен быть свободен для TCP и UDP. Используйте адрес, который появился в лобби после подключения.
+
+В лобби видны игроки, состояние соединения, пинг и трафик. Хост может отключить участника кнопкой **«Исключить»**. Кнопка **«Выйти из лобби»** закрывает текущий туннель. Если выходит хост, отключаются все клиенты. Для следующего подключения нужен новый Lobby ID или приглашение. Чтобы закрыть приложение, нажмите **«Завершить программу»** в браузере или выберите выход в меню трея.
+
+### Настройки в браузере
+
+Нажмите значок шестерёнки в правом верхнем углу, чтобы открыть **«Настройки»**. Выберите вкладку, измените значение и нажмите **«Применить»**. Изменения сохраняются на текущем компьютере. Кнопка доступна, когда значения изменены, введены корректно и программа готова их применить. Если другая вкладка раньше сохранила изменения, нажмите **«Загрузить настройки»** и внесите свои правки заново. При закрытии окна с несохранёнными изменениями программа предложит их отбросить.
+
+Язык и уровень логирования можно менять во время игры. Перед сетевым изменением, которое требует переподключения, программа попросит подтверждение. Клиент подключится к текущему лобби заново. У хоста создастся новое лобби с новым ID, и клиентам понадобится снова войти. В обоих случаях текущие игровые соединения закроются.
+
+#### Основные
+
+| Настройка | Что выбрать |
+| --- | --- |
+| **Язык** | Выберите английский, русский, украинский или **«По языку браузера»**. |
+| **Доступ к лобби** | В режиме **«Только друзья»** друзья Steam могут войти по ID. В режиме **«По приглашению»** требуется приглашение Steam. |
+| **Порт сервера** | Укажите порт игрового сервера на стороне хоста. По умолчанию `25565`. |
+| **Протокол хоста** | Выберите **TCP**, **UDP** или **BOTH** в зависимости от сервера. |
+| **Желаемый локальный порт** | Укажите предпочтительный порт на стороне клиента. По умолчанию `25566`. |
+| **Максимум клиентов** | Задайте число одновременных клиентов от 1 до 8. По умолчанию 8. |
+| **Открывать браузер при запуске** | Снимите флажок, если хотите открывать страницу через значок в трее. |
+
+#### Сеть
+
+- **Маршрутизация.** При выборе **«Авто — маршрутизация Steam»** маршрут выбирает Steam. Чтобы выбрать реле для своего компьютера, переключитесь на **«Вручную»**, при необходимости нажмите **«Обновить измерения реле»**, затем выберите **«Локальный узел реле POP»** и нажмите **«Применить»**. Если Steam не может соединиться с выбранным реле, выберите другой узел или вернитесь в **«Авто»**.
+- **Как читать пинг и реле.** Пинг рядом с узлом в настройках измеряется от вашего компьютера до этого узла. **«Пинг»** в лобби показывает задержку соединения с другим игроком. В колонке **«Реле»** указан узел, который Steam сообщает для вашей стороны соединения, даже если это строка друга. Ваш узел может остаться прежним, когда друг меняет свой. Друг увидит результат у себя после переподключения.
+- **Лимит очереди на соединение.** Для обычной игры оставьте **«Авто — рекомендуемые 4 МиБ»**. Чтобы изменить объём данных, которые могут ожидать отправки, выберите **«Вручную»** и задайте **«Ручной лимит»** от 32 КиБ до 64 МиБ. Единицы выбираются рядом с числом.
+
+#### Дополнительно
+
+| Настройка | Когда менять |
+| --- | --- |
+| **Адрес целевого сервера** | Оставьте `127.0.0.1`, если сервер работает на компьютере хоста. Если сервер доступен хосту по другому адресу, введите его IP или имя, а порт укажите на вкладке **«Основные»**. |
+| **Виртуальный порт Steam хоста** | Оставьте `0`, если вашей настройке Steam не нужен отдельный виртуальный порт. |
+| **Попытки резервных реле в «Авто»** | Сколько альтернативных узлов Steam клиент может проверить в режиме **«Авто»** после неудачных обычных переподключений. По умолчанию 3. |
+| **Тайм-аут подключения, секунды** / **Тайм-аут простоя, секунды** | Сколько времени даётся на подключение и сколько соединение может простаивать. По умолчанию 10 и 60 секунд соответственно. Тайм-аут простоя должен быть не меньше тайм-аута подключения. |
+| **Порт браузерного интерфейса** | Локальный порт страницы управления. По умолчанию `8080`. После применения браузер перейдёт на новый адрес. |
+| **Уровень логирования** | Для обычной работы оставьте **«Информация»**. При диагностике соединения выберите **«Отладка»**. |
+| **Включать браузерный интерфейс в CLI** | Действует при запуске из командной строки. При обычном запуске из меню «Пуск» или через exe браузерный интерфейс доступен всегда. |
+
+### Журнал и решение проблем
+
+Откройте **«Журнал»** рядом с **«Настройками»**. Кнопки **«Пауза»** и **«К новым записям»** управляют просмотром. В окне видно до 1 МиБ последних записей. Кнопки **«Скопировать всё»** и **«Сохранить как…»** работают со всем активным файлом журнала. Уровень записи можно изменить в **«Настройки → Дополнительно»**.
+
+| Что произошло | Что проверить |
+| --- | --- |
+| Страница не открылась или потеряла соединение | Нажмите значок в трее, чтобы открыть актуальный адрес. Если значка нет, запустите приложение. |
+| Steam недоступен | Откройте Steam, войдите в аккаунт и нажмите в браузере **«Повторить подключение к Steam»**. |
+| Приглашение не пришло или Lobby ID не работает | Сверьте версии приложения и убедитесь, что у клиента запущен туннель. Для закрытого лобби попросите хоста отправить приглашение через Steam ещё раз. |
+| В лобби подключение есть, но игра не входит на сервер | На компьютере клиента используйте точный **«Адрес для подключения в игре»**. На стороне хоста проверьте запуск сервера, **«Порт сервера»** и **«Протокол хоста»**. |
+| Не удаётся открыть локальный порт | Выберите другой **«Желаемый локальный порт»**. Для **BOTH** он должен быть свободен для TCP и UDP. |

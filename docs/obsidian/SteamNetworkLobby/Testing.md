@@ -41,7 +41,7 @@ Run on 2026-08-24: **100%, 92/92 passed in 6.42 s** using existing Release build
 
 ## Manual testing
 
-The acceptance path covers `check-steam`, invitation and manual Lobby ID, TCP/UDP/BOTH, multiple clients, reconnect, target failure, status UI, and kick. It requires two Steam accounts on separate computers or isolated sessions. [Manual testing checklist](../../../USER-GUIDE.md#ручная-проверка)
+The acceptance path covers `check-steam`, invitation and manual Lobby ID, TCP/UDP/BOTH, multiple clients, reconnect, target failure, status UI, and kick. It requires two Steam accounts on separate computers or isolated sessions. [Manual testing checklist](../../../DEVELOPER-GUIDE.md#ручная-проверка)
 
 No coverage claim is made beyond the observed test inventory/results.
 

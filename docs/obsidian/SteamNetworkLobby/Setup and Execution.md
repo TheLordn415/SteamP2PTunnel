@@ -24,7 +24,7 @@ Preferred repository workflow:
 .\build.bat
 ```
 
-It locates vcpkg, validates the Steamworks SDK, configures Release x64 with static dependencies, builds, runs tests, and installs to `dist/`. [Manual build commands](../../../USER-GUIDE.md#сборка)
+It locates vcpkg, validates the Steamworks SDK, configures Release x64 with static dependencies, builds, runs tests, and installs to `dist/`. [Manual build commands](../../../DEVELOPER-GUIDE.md#сборка)
 
 Steamworks SDK discovery order:
 
@@ -65,5 +65,5 @@ Ctrl+C sets an atomic flag; the main loop stops status/listeners/sessions/transp
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-On 2026-08-24, 92 of 92 tests passed. Real Steam verification requires two distinct accounts or sessions. [Manual testing checklist](../../../USER-GUIDE.md#ручная-проверка) · [[Testing]]
+On 2026-08-24, 92 of 92 tests passed. Real Steam verification requires two distinct accounts or sessions. [Manual testing checklist](../../../DEVELOPER-GUIDE.md#ручная-проверка) · [[Testing]]
 

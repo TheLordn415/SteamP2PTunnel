@@ -31,7 +31,7 @@ Steam P2P Tunnel lets friends connect to a game server or other TCP/UDP service 
 
 This is a Windows x64 prototype that uses Steam AppID `480` (Spacewar).
 
-**Build and setup.** Run `build.bat` to build the Windows package, then `build-installer.bat` to create an installer with Inno Setup. The full guide is currently in Russian. [Build instructions](USER-GUIDE.md#сборка) · [Installer](USER-GUIDE.md#установщик-windows) · [Full guide (Russian)](USER-GUIDE.md)
+For step-by-step help with lobbies, browser settings, and logs, see the [User Guide](USER-GUIDE.md#english). Build, installer, and CLI instructions are in the [technical reference (Russian)](https://github.com/TheLordn415/SteamP2PTunnel/blob/main/DEVELOPER-GUIDE.md).
 
 ## Русский
 
@@ -48,4 +48,4 @@ Steam P2P Tunnel позволяет друзьям подключаться к �
 
 Это прототип для Windows x64 на Steam AppID `480` (Spacewar).
 
-**Сборка и настройки.** Запустите `build.bat` для сборки Windows. Затем выполните `build-installer.bat`, чтобы создать установщик через Inno Setup. [Инструкция по сборке](USER-GUIDE.md#сборка) · [Установщик](USER-GUIDE.md#установщик-windows) · [Подробное руководство](USER-GUIDE.md)
+Лобби, настройки в браузере и журнал описаны в [руководстве пользователя](USER-GUIDE.md#русский). Инструкции по сборке, установщику и CLI находятся в [техническом справочнике](https://github.com/TheLordn415/SteamP2PTunnel/blob/main/DEVELOPER-GUIDE.md).

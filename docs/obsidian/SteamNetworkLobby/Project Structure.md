@@ -26,7 +26,8 @@ SteamNetworkLobby/
 ├── web/                          embedded loopback status UI assets
 ├── tests/                        Catch2 unit/integration tests
 ├── README.md                     project overview and quick start
-├── USER-GUIDE.md                 configuration, build and operations guide
+├── USER-GUIDE.md                 browser user guide in English and Russian
+├── DEVELOPER-GUIDE.md            build, configuration and protocol reference
 ├── steam_p2p_tunnel_cpp_tz.md    original technical specification
 └── LICENSES.txt                  third-party notices
 ```
