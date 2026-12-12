@@ -35,6 +35,10 @@ class TemporaryWebRoot final {
         write("app.js", "fetch('/api/status');");
         std::filesystem::create_directory(root_ / "assets");
         write("assets/logo.png", std::string(1024U * 1024U + 17U, '\0'));
+        write("assets/copy.svg", "<svg id='copy'/>");
+        write("assets/check.svg", "<svg id='check'/>");
+        write("assets/power.svg", "<svg id='power'/>");
+        write("assets/unlisted.svg", "<svg id='unlisted'/>");
     }
 
     ~TemporaryWebRoot() {
@@ -261,6 +265,13 @@ TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {
     REQUIRE(logo.starts_with("HTTP/1.1 200 OK"));
     REQUIRE(logo.find("Content-Type: image/png") != std::string::npos);
     REQUIRE(logo.size() - logo.find("\r\n\r\n") - 4U == 1024U * 1024U + 17U);
+    for (const std::string icon : {"copy", "check", "power"}) {
+        const auto response = request(port, "/assets/" + icon + ".svg");
+        REQUIRE(response.starts_with("HTTP/1.1 200 OK"));
+        REQUIRE(response.find("Content-Type: image/svg+xml") != std::string::npos);
+        REQUIRE(response.ends_with("<svg id='" + icon + "'/>"));
+    }
+    REQUIRE(request(port, "/assets/unlisted.svg").starts_with("HTTP/1.1 404"));
     REQUIRE(request(port, "/assets/../styles.css").starts_with("HTTP/1.1 404"));
     {
         std::ofstream oversized{web_root.path() / "assets/logo.png", std::ios::binary};

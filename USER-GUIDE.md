@@ -20,12 +20,12 @@ Use the language menu in the top-right corner to switch between English, Russian
 
 1. Start your game server. In the browser, choose **Host** and enter its **Server port**. Pick **TCP**, **UDP**, or **BOTH** according to what your game server uses.
 2. Under **Lobby access**, choose **Friends only** or **By invitation**. Click **Create lobby**.
-3. For a friends-only lobby, share the **Lobby ID** with a Steam friend or send a Steam invite. For an invitation-only lobby, use **Open Steam friends** and send the invite through Steam.
+3. For a friends-only lobby, click **Copy** next to **Lobby ID** to share it with a Steam friend, or send a Steam invite. For an invitation-only lobby, use **Open Steam friends** and send the invite through Steam.
 
 **On the client PC**
 
 1. Choose **Client**, enter the **Lobby ID** and **Preferred local port**, then click **Join lobby**. You can also accept a Steam invite while the tunnel app is running. In that case the app uses your saved preferred port.
-2. Wait for **Connect your game to** to show an address such as `127.0.0.1:25566`. Copy that address into the game on the client PC. The app takes the protocol from the host's lobby.
+2. Wait for **Connect your game to** to show an address such as `127.0.0.1:25566`. Click **Copy** and paste the address into the game on the client PC. The button briefly shows **Copied**. The app takes the protocol from the host's lobby.
 
 The host's **Server port** and each client's **Preferred local port** belong to different computers. Both can be `25565` if that port is free on the client. If the preferred port is in use, the app tries up to 100 higher ports in order, stopping at `65535`. In **BOTH** mode a candidate must be free for TCP and UDP. Use the address shown in the lobby after connecting.
 
@@ -97,12 +97,12 @@ Open **Logs** next to **Settings**. Use **Pause** or **Jump to latest** to contr
 
 1. Запустите игровой сервер. В браузере выберите **«Хост»** и укажите **«Порт сервера»**. В поле **«Протокол хоста»** выберите **TCP**, **UDP** или **BOTH** в зависимости от сервера.
 2. В поле **«Доступ к лобби»** выберите **«Только друзья»** или **«По приглашению»**, затем нажмите **«Создать лобби»**.
-3. Для лобби «Только друзья» передайте другу **Lobby ID** или отправьте приглашение Steam. Для закрытого лобби нажмите **«Открыть друзей Steam»** и отправьте приглашение через Steam.
+3. Для лобби «Только друзья» нажмите **«Копировать»** рядом с **Lobby ID**, чтобы передать его другу, или отправьте приглашение Steam. Для закрытого лобби нажмите **«Открыть друзей Steam»** и отправьте приглашение через Steam.
 
 **На компьютере клиента**
 
 1. Выберите **«Клиент»**, введите **Lobby ID** и **«Желаемый локальный порт»**, затем нажмите **«Присоединиться»**. Можно также принять приглашение в Steam при запущенном туннеле. В этом случае используется сохранённый желаемый порт.
-2. Дождитесь, пока в поле **«Адрес для подключения в игре»** появится адрес, например `127.0.0.1:25566`. Скопируйте его и введите в игре на компьютере клиента. Протокол приложение берёт из лобби хоста.
+2. Дождитесь, пока в поле **«Адрес для подключения в игре»** появится адрес, например `127.0.0.1:25566`. Нажмите **«Копировать»** и вставьте адрес в игре на компьютере клиента. На кнопке ненадолго появится **«Скопировано»**. Протокол приложение берёт из лобби хоста.
 
 **«Порт сервера»** хоста и **«Желаемый локальный порт»** клиента относятся к разным компьютерам. Оба могут быть `25565`, если на компьютере клиента этот порт свободен. Если желаемый порт занят, программа по порядку проверяет до 100 следующих портов до `65535` включительно. Для **BOTH** один номер должен быть свободен для TCP и UDP. Используйте адрес, который появился в лобби после подключения.
 

@@ -289,11 +289,14 @@
             <div class="copy-value">
               <span id="lobby-id" class="numeric"></span
               ><button
-                class="quiet copy-button"
+                type="button"
+                class="primary copy-button"
                 data-copy="lobby"
-                data-i18n="copy"
               >
-                Copy
+                <span class="copy-button-labels">
+                  <span data-i18n="copy">Copy</span>
+                  <span class="copy-done" data-i18n="copyDone">Copied</span>
+                </span>
               </button>
             </div>
           </div>
@@ -302,11 +305,14 @@
             <div class="copy-value">
               <span id="endpoint" class="numeric"></span
               ><button
-                class="quiet copy-button"
+                type="button"
+                class="primary copy-button"
                 data-copy="endpoint"
-                data-i18n="copy"
               >
-                Copy
+                <span class="copy-button-labels">
+                  <span data-i18n="copy">Copy</span>
+                  <span class="copy-done" data-i18n="copyDone">Copied</span>
+                </span>
               </button>
             </div>
           </div>
@@ -360,11 +366,17 @@
         ><span id="health-text" data-i18n="connectingUI"
           >Connecting to the application…</span
         ></span
-      ><button id="quit" class="quiet" data-i18n="quit">
-        Quit application
+      ><button
+        id="quit"
+        type="button"
+        class="secondary quit-button"
+        aria-haspopup="dialog"
+      >
+        <span data-i18n="quit">Quit application</span>
       </button>
     </footer>
     <p id="setup-announcement" class="visually-hidden" role="status"></p>
+    <p id="copy-announcement" class="visually-hidden" role="status"></p>
     <div id="toast" class="toast" role="status" hidden></div>
 
     <dialog id="settings-dialog" aria-labelledby="settings-title">

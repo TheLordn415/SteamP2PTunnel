@@ -186,6 +186,7 @@ const texts = {
   lobbyTitle: ["Your lobby", "Ваше лобби", "Ваше лобі"],
   leaveLobby: ["Leave lobby", "Выйти из лобби", "Вийти з лобі"],
   copy: ["Copy", "Копировать", "Копіювати"],
+  copyDone: ["Copied", "Скопировано", "Скопійовано"],
   players: ["Players", "Игроки", "Гравці"],
   openSteam: [
     "Open Steam friends",
@@ -460,9 +461,9 @@ const texts = {
     "Скопійовано до буфера обміну",
   ],
   copyFailed: [
-    "Select the address and copy it manually.",
-    "Выделите адрес и скопируйте его вручную.",
-    "Виділіть адресу та скопіюйте її вручну.",
+    "Select the text and copy it manually.",
+    "Выделите текст и скопируйте его вручную.",
+    "Виділіть текст і скопіюйте його вручну.",
   ],
   kick: ["Remove", "Исключить", "Виключити"],
   kickTitle: ["Remove player?", "Исключить игрока?", "Виключити гравця?"],
@@ -1447,17 +1448,31 @@ document.addEventListener("keydown", (event) => {
   }
 });
 document.querySelectorAll("[data-copy]").forEach((button) => {
+  const value = $(button.dataset.copy === "lobby" ? "lobby-id" : "endpoint");
+  let feedbackTimer;
+  let latestAttempt = 0;
   button.onclick = async () => {
+    const attempt = ++latestAttempt;
+    const copiedText = value.textContent;
+    const announcement = $("copy-announcement");
+    clearTimeout(feedbackTimer);
+    button.classList.remove("is-copied");
+    announcement.textContent = "";
     try {
-      await navigator.clipboard.writeText(
-        button.dataset.copy === "lobby"
-          ? data.lobby.id
-          : $("endpoint").textContent,
-      );
-      notify(t("copied"));
+      await navigator.clipboard.writeText(copiedText);
     } catch {
-      notify(t("copyFailed"));
+      if (attempt === latestAttempt && view === "lobby") notify(t("copyFailed"));
+      return;
     }
+    if (
+      attempt !== latestAttempt ||
+      view !== "lobby" ||
+      value.textContent !== copiedText
+    )
+      return;
+    button.classList.add("is-copied");
+    announcement.textContent = t("copied");
+    feedbackTimer = setTimeout(() => button.classList.remove("is-copied"), 1400);
   };
 });
 $("players").onclick = async (event) => {

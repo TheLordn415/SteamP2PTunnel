@@ -365,7 +365,8 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
             return;
         }
         if (target_ == "/flags/en.svg" || target_ == "/flags/ru.svg" ||
-            target_ == "/flags/uk.svg") {
+            target_ == "/flags/uk.svg" || target_ == "/assets/copy.svg" ||
+            target_ == "/assets/check.svg" || target_ == "/assets/power.svg") {
             try {
                 asset("image/svg+xml", *read_asset(web_root_, std::string_view{target_}.substr(1)));
             } catch (const StatusHttpServerError&) {
