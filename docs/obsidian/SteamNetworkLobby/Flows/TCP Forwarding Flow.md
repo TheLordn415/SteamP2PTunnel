@@ -38,11 +38,10 @@ Local reads are aggregated for up to 2 ms and split at 32 KiB. Each `tcp_data` i
 
 ## Backpressure
 
-- inspect Steam pending reliable bytes before each read/send;
-- pause local reads at ≥75% queue limit;
-- poll every 10 ms; resume at ≤50%;
-- close TCP channel at hard limit;
-- incoming local TCP write queue has the same configured cap.
+- Check Steam's send queue before each read or send. Only bytes waiting to be sent count toward the latency estimate. In-flight bytes also count toward the hard byte limit.
+- Pause reads at 50 ms estimated queue delay or 75% of the byte limit. Check again every 10 ms and resume when both measures fall to 25 ms and 50% or below.
+- Size the next read using Steam's send rate and remaining queue budget, with a small packet allowance. Reserve space for data already gathered locally and the frame header.
+- Keep the configured byte cap for the incoming write queue and close the TCP channel if a data send exceeds the hard byte limit.
 
 ## Close/error behavior
 

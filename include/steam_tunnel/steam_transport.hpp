@@ -126,8 +126,8 @@ class SteamTransport final {
     [[nodiscard]] std::vector<TransportMessage> receive_messages(std::size_t max_messages = 32,
                                                                  bool measure_latency = false);
 
-    /** @brief Returns the current reliable Steam send queue size. */
-    [[nodiscard]] std::size_t pending_reliable_bytes(HSteamNetConnection connection) const;
+    /** @brief Returns Steam send queue occupancy, pacing rate, and estimated wait. */
+    [[nodiscard]] SendQueueStatus send_queue_status(HSteamNetConnection connection) const;
 
     /** @brief Returns current delivery metrics, or nullopt for an unknown connection. */
     [[nodiscard]] std::optional<ConnectionStatistics>
@@ -171,6 +171,8 @@ class SteamTransport final {
         bool inbound{};
     };
 
+    [[nodiscard]] std::optional<SteamNetConnectionRealTimeStatus_t>
+    realtime_status(HSteamNetConnection connection) const;
     void on_connection_status_changed(SteamNetConnectionStatusChangedCallback_t* event);
     void ensure_poll_group();
     void emit_event(TransportEvent event) const;

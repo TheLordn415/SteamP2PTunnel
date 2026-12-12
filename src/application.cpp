@@ -1262,7 +1262,7 @@ class Application::Impl final {
             [this, connection](const std::span<const std::byte> wire, const DeliveryMode mode) {
                 return steam_transport_->send(connection, wire, mode);
             },
-            [this, connection] { return steam_transport_->pending_reliable_bytes(connection); },
+            [this, connection] { return steam_transport_->send_queue_status(connection); },
             [this, connection](const int reason, std::string message) {
                 std::scoped_lock lock{pending_close_mutex_};
                 pending_transport_closes_.push_back(PendingTransportClose{

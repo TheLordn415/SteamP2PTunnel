@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -16,6 +17,18 @@ enum class DeliveryMode : std::uint8_t {
 enum class SendOutcome : std::uint8_t {
     queued,
     dropped,
+};
+
+/** @brief Transport send capacity observed at a single point in time. */
+struct SendQueueStatus {
+    std::size_t pending_bytes{};
+    std::size_t unacked_bytes{};
+    int rate_bytes_per_second{};
+    std::optional<std::chrono::microseconds> estimated_wait;
+
+    [[nodiscard]] std::size_t buffered_bytes() const noexcept {
+        return pending_bytes + unacked_bytes;
+    }
 };
 
 /** @brief Local timestamps for an inbound Steam message, sampled in diagnostic mode. */

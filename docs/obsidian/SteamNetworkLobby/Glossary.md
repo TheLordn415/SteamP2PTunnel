@@ -23,7 +23,7 @@ tags: [project/steam-network-lobby, documentation/glossary]
 | POP | SDR point of presence/relay cluster; fallback candidates are ranked by direct ping. |
 | poll group | SteamNetworkingSockets handle that lets [[SteamTransport]] drain messages from all connections. |
 | strand | Asio serialized executor used to protect a component's mutable async state without a component-level mutex. [[Concurrency]] |
-| backpressure | Pausing TCP reads at 75% Steam reliable queue and resuming at/below 50%; hard close at limit. |
+| backpressure | Pausing TCP reads when the estimated Steam queue delay or queued bytes reach the TCP thresholds. [[TCP Forwarding Flow#Backpressure]] |
 | `UnreliableNoDelay` | Steam send mode for UDP frames; expected pressure can produce a counted drop. |
 | BOTH | Configuration enabling TCP and UDP on the same numeric Client port. |
 | status snapshot | Immutable, atomically published browser-facing copy of application/player metrics. [[Status Subsystem]] |

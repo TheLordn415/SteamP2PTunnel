@@ -21,7 +21,7 @@ tags: [project/steam-network-lobby, component/session]
 
 ## Dependencies / used by
 
-Directly uses Asio, [[TunnelProtocol]], [[TCP Infrastructure|TcpConnector]] and [[UDP Forwarder]]. Steam send/pending/close and Client UDP delivery are callback-injected by [[Application]], allowing a test transport.
+Directly uses Asio, [[TunnelProtocol]], [[TCP Infrastructure|TcpConnector]] and [[UDP Forwarder]]. [[Application]] supplies Steam send, send-queue status, transport close and Client UDP delivery callbacks, allowing a test transport.
 
 ## State and lifecycle
 
@@ -29,7 +29,7 @@ All mutable channel state, sockets, timers and queues live on a private strand. 
 
 ## TCP behavior
 
-Single active channel. Client claims socket and sends `tcp_open`; Host connects target; data aggregates up to 2 ms/32 KiB. Steam reliable queue pauses reads at 75%, resumes at 50%, closes channel at limit. Incoming frames queue bounded local writes. Close/error clears only stream resources, permitting another stream and preserving UDP.
+Single active channel. Client claims the socket and sends `tcp_open`, then Host connects to the target. TCP data aggregates for up to 2 ms or 32 KiB. The Steam send queue controls when and how much to read using the estimated delay and byte limit. Incoming frames queue bounded local writes. Close/error clears only stream resources, permitting another stream and preserving UDP. [[TCP Forwarding Flow#Backpressure]]
 
 ## UDP behavior
 

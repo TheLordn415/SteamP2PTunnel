@@ -28,6 +28,9 @@ constexpr auto heartbeat_interval = std::chrono::milliseconds{15000};
 constexpr auto health_check_interval = std::chrono::milliseconds{1000};
 constexpr auto aggregation_delay = std::chrono::milliseconds{2};
 constexpr auto backpressure_poll_interval = std::chrono::milliseconds{10};
+constexpr std::chrono::microseconds tcp_queue_pause = std::chrono::milliseconds{50};
+constexpr std::chrono::microseconds tcp_queue_resume = std::chrono::milliseconds{25};
+constexpr auto microseconds_per_second = std::chrono::microseconds{std::chrono::seconds{1}}.count();
 
 std::string portable_error_message(const std::string_view context, const std::error_code& error) {
     return std::string{context} + " (error " + std::to_string(error.value()) + ')';
@@ -52,20 +55,20 @@ std::string_view channel_state_name(const ChannelState state) noexcept {
 }
 
 TunnelSession::TunnelSession(asio::io_context& io_context, TunnelSessionOptions options,
-                             SendHandler send_handler, PendingBytesHandler pending_bytes_handler,
+                             SendHandler send_handler, SendQueueHandler send_queue_handler,
                              CloseTransportHandler close_transport_handler,
                              StateHandler state_handler, ReadyHandler ready_handler,
                              UdpDeliveryHandler udp_delivery_handler)
     : io_context_{io_context}, strand_{asio::make_strand(io_context)}, options_{std::move(options)},
       send_handler_{std::move(send_handler)},
-      pending_bytes_handler_{std::move(pending_bytes_handler)},
+      send_queue_handler_{std::move(send_queue_handler)},
       close_transport_handler_{std::move(close_transport_handler)},
       state_handler_{std::move(state_handler)}, ready_handler_{std::move(ready_handler)},
       udp_delivery_handler_{std::move(udp_delivery_handler)}, handshake_timer_{strand_},
       health_timer_{strand_}, aggregation_timer_{strand_}, backpressure_timer_{strand_},
       last_incoming_activity_{std::chrono::steady_clock::now()},
       last_ping_sent_{last_incoming_activity_} {
-    if (options_.remote_steam_id == 0U || !send_handler_ || !pending_bytes_handler_ ||
+    if (options_.remote_steam_id == 0U || !send_handler_ || !send_queue_handler_ ||
         !close_transport_handler_) {
         throw std::invalid_argument("TunnelSession requires valid peer and transport callbacks");
     }
@@ -530,21 +533,42 @@ void TunnelSession::begin_tcp_read() {
         return;
     }
 
-    std::size_t pending{};
+    SendQueueStatus queue;
     try {
-        pending = pending_bytes_handler_();
+        queue = send_queue_handler_();
     } catch (const std::exception& error) {
         terminate(std::string{"Cannot inspect Steam send queue: "} + error.what(), true);
         return;
     }
-    if (pending >= options_.queue_limit_bytes) {
+    const auto buffered = queue.buffered_bytes();
+    if (buffered >= options_.queue_limit_bytes) {
         close_stream(close_queue_overflow, "Steam send queue limit exceeded", true);
         return;
     }
 
     const std::size_t high_watermark = options_.queue_limit_bytes * 3U / 4U;
     const std::size_t low_watermark = options_.queue_limit_bytes / 2U;
-    if ((!read_paused_ && pending >= high_watermark) || (read_paused_ && pending > low_watermark)) {
+
+    // Unacknowledged bytes are in flight, so only pending bytes count toward send latency.
+    auto wait = queue.estimated_wait.value_or(std::chrono::microseconds::zero());
+    const auto reserved = aggregate_buffer_.size() + TunnelProtocol::header_size;
+    const auto byte_budget = options_.queue_limit_bytes - buffered;
+    auto wire_budget = byte_budget;
+    if (queue.rate_bytes_per_second > 0) {
+        const auto rate = static_cast<std::uint64_t>(queue.rate_bytes_per_second);
+        const auto pending_us = queue.pending_bytes * microseconds_per_second / rate;
+        wait = std::max(wait, std::chrono::microseconds{static_cast<std::int64_t>(pending_us)});
+        const auto remaining_us = tcp_queue_pause - std::min(wait, tcp_queue_pause);
+        const auto time_budget = static_cast<std::size_t>(rate * remaining_us.count() /
+                                                          microseconds_per_second);
+        // A packet-sized allowance avoids tiny reads when the remaining time budget is small.
+        constexpr std::size_t minimum_wire_budget = 1200;
+        wire_budget = std::min(byte_budget, std::max(time_budget, minimum_wire_budget));
+    }
+
+    if ((read_paused_ ? buffered > low_watermark : buffered >= high_watermark) ||
+        (read_paused_ ? wait > tcp_queue_resume : wait >= tcp_queue_pause) ||
+        wire_budget <= reserved) {
         read_paused_ = true;
         schedule_backpressure_check();
         return;
@@ -554,9 +578,7 @@ void TunnelSession::begin_tcp_read() {
 
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     tcp_socket_->async_read_some(
-        asio::buffer(read_buffer_.data(),
-                     std::min(read_buffer_.size(),
-                              options_.queue_limit_bytes - pending - TunnelProtocol::header_size)),
+        asio::buffer(read_buffer_.data(), std::min(read_buffer_.size(), wire_budget - reserved)),
         asio::bind_executor(strand_,
                             [self](const std::error_code& error, const std::size_t transferred) {
                                 self->on_tcp_read(error, transferred);
@@ -776,7 +798,7 @@ bool TunnelSession::send_frame(const Frame& frame, const DeliveryMode mode) {
     try {
         const std::vector<std::byte> wire = TunnelProtocol::serialize(frame);
         if (mode == DeliveryMode::unreliable_no_delay) {
-            const auto pending = pending_bytes_handler_();
+            const auto pending = send_queue_handler_().buffered_bytes();
             if (wire.size() >
                 options_.queue_limit_bytes - std::min(pending, options_.queue_limit_bytes)) {
                 return false;
@@ -794,7 +816,7 @@ bool TunnelSession::send_data(std::vector<std::byte> payload) {
         return false;
     }
     try {
-        const std::size_t pending = pending_bytes_handler_();
+        const auto pending = send_queue_handler_().buffered_bytes();
         if (payload.size() + TunnelProtocol::header_size >
             options_.queue_limit_bytes - std::min(pending, options_.queue_limit_bytes)) {
             close_stream(close_queue_overflow, "Steam send queue limit exceeded", true);

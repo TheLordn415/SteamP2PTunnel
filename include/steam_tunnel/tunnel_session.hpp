@@ -108,7 +108,7 @@ struct TcpLatencySamples {
 class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   public:
     using SendHandler = std::function<SendOutcome(std::span<const std::byte>, DeliveryMode)>;
-    using PendingBytesHandler = std::function<std::size_t()>;
+    using SendQueueHandler = std::function<SendQueueStatus()>;
     using CloseTransportHandler = std::function<void(int, std::string)>;
     using StateHandler = std::function<void(SessionState, SessionEventKind, std::string_view)>;
     using ReadyHandler = std::function<void()>;
@@ -119,7 +119,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
      * @note Transport callbacks must remain valid until stop or transport_disconnected is called.
      */
     TunnelSession(asio::io_context& io_context, TunnelSessionOptions options,
-                  SendHandler send_handler, PendingBytesHandler pending_bytes_handler,
+                  SendHandler send_handler, SendQueueHandler send_queue_handler,
                   CloseTransportHandler close_transport_handler, StateHandler state_handler = {},
                   ReadyHandler ready_handler = {}, UdpDeliveryHandler udp_delivery_handler = {});
 
@@ -223,7 +223,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     asio::strand<asio::io_context::executor_type> strand_;
     TunnelSessionOptions options_;
     SendHandler send_handler_;
-    PendingBytesHandler pending_bytes_handler_;
+    SendQueueHandler send_queue_handler_;
     CloseTransportHandler close_transport_handler_;
     StateHandler state_handler_;
     ReadyHandler ready_handler_;

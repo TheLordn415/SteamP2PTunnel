@@ -20,6 +20,19 @@ struct MessageReleaser {
 
 using MessagePtr = std::unique_ptr<SteamNetworkingMessage_t, MessageReleaser>;
 
+std::size_t nonnegative_size(const int value) noexcept {
+    return value > 0 ? static_cast<std::size_t>(value) : 0U;
+}
+
+std::optional<std::chrono::microseconds> send_queue_wait(
+    const SteamNetConnectionRealTimeStatus_t& status) noexcept {
+    const auto wait = status.m_usecQueueTime;
+    if (wait < 0 || wait == std::numeric_limits<SteamNetworkingMicroseconds>::max()) {
+        return std::nullopt;
+    }
+    return std::chrono::microseconds{wait};
+}
+
 std::string render_pop(const SteamNetworkingPOPID pop) {
     return pop == 0U ? std::string{} : std::string{SteamNetworkingPOPIDRender{pop}.c_str()};
 }
@@ -322,17 +335,22 @@ std::vector<TransportMessage> SteamTransport::receive_messages(const std::size_t
     return result;
 }
 
-std::size_t SteamTransport::pending_reliable_bytes(const HSteamNetConnection connection) const {
-    const std::optional<ConnectionStatistics> statistics = connection_statistics(connection);
-    if (!statistics) {
-        return 0U;
+SendQueueStatus SteamTransport::send_queue_status(const HSteamNetConnection connection) const {
+    const auto status = realtime_status(connection);
+    if (!status) {
+        return {};
     }
-    return statistics->pending_reliable_bytes + statistics->pending_unreliable_bytes +
-           statistics->sent_unacknowledged_reliable_bytes;
+    return {
+        .pending_bytes = nonnegative_size(status->m_cbPendingReliable) +
+                         nonnegative_size(status->m_cbPendingUnreliable),
+        .unacked_bytes = nonnegative_size(status->m_cbSentUnackedReliable),
+        .rate_bytes_per_second = std::max(status->m_nSendRateBytesPerSecond, 0),
+        .estimated_wait = send_queue_wait(*status),
+    };
 }
 
-std::optional<ConnectionStatistics>
-SteamTransport::connection_statistics(const HSteamNetConnection connection) const {
+std::optional<SteamNetConnectionRealTimeStatus_t>
+SteamTransport::realtime_status(const HSteamNetConnection connection) const {
     {
         std::scoped_lock lock{mutex_};
         if (!connections_.contains(connection)) {
@@ -344,20 +362,24 @@ SteamTransport::connection_statistics(const HSteamNetConnection connection) cons
     if (sockets_->GetConnectionRealTimeStatus(connection, &status, 0, nullptr) != k_EResultOK) {
         return std::nullopt;
     }
+    return status;
+}
+
+std::optional<ConnectionStatistics>
+SteamTransport::connection_statistics(const HSteamNetConnection connection) const {
+    const auto realtime = realtime_status(connection);
+    if (!realtime) {
+        return std::nullopt;
+    }
+    const auto& status = *realtime;
     SteamNetConnectionInfo_t info{};
     const std::string relay_pop = sockets_->GetConnectionInfo(connection, &info)
                                       ? render_pop(info.m_idPOPRelay)
                                       : std::string{};
 
-    const auto nonnegative_size = [](const int value) {
-        return value > 0 ? static_cast<std::size_t>(value) : 0U;
-    };
     const auto known_quality = [](const float value) -> std::optional<float> {
         return value >= 0.0F ? std::optional<float>{value} : std::nullopt;
     };
-    const auto queue_time = status.m_usecQueueTime;
-    const bool queue_time_available =
-        queue_time >= 0 && queue_time != std::numeric_limits<SteamNetworkingMicroseconds>::max();
     return ConnectionStatistics{
         .state = status.m_eState,
         .ping_ms = status.m_nPing > 0 ? std::optional<int>{status.m_nPing} : std::nullopt,
@@ -369,8 +391,7 @@ SteamTransport::connection_statistics(const HSteamNetConnection connection) cons
         .outgoing_bytes_per_second = std::max(status.m_flOutBytesPerSec, 0.0F),
         .incoming_bytes_per_second = std::max(status.m_flInBytesPerSec, 0.0F),
         .send_rate_bytes_per_second = std::max(status.m_nSendRateBytesPerSecond, 0),
-        .send_queue_time = queue_time_available ? std::optional{std::chrono::microseconds{queue_time}}
-                                                : std::nullopt,
+        .send_queue_time = send_queue_wait(status),
         .relay_pop = relay_pop,
     };
 }

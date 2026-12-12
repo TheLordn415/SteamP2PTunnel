@@ -53,7 +53,7 @@ Language and log level changes keep the connection open. When a network change r
 
 - **Routing.** Leave **Auto — Steam routing** selected to let Steam choose the route. To choose a relay for this PC, select **Manual**, click **Refresh relay measurements** if needed, then pick a **Local relay POP** and click **Apply**. If Steam cannot reach the selected relay, choose another one or switch back to **Auto**.
 - **Reading relay values.** The ping next to a relay in Settings measures the time from this PC to that relay. Lobby **Ping** measures the connection to the other player. The lobby's **Relay** column shows the relay Steam reports for your side of that connection, even in the other player's row. It can stay the same when your friend changes their own relay. Your friend can see the new result on their PC after reconnecting.
-- **Queue limit per connection.** Leave **Auto — recommended 4 MiB** for normal play. To change the amount of data that can wait to be sent, select **Manual** and enter a **Manual limit** between 32 KiB and 64 MiB using the unit dropdown.
+- **Queue limit per connection.** Leave **Auto — recommended 4 MiB** for normal play. TCP slows down earlier when Steam estimates that data will wait too long. To change the maximum buffer size, select **Manual** and enter a **Manual limit** between 32 KiB and 64 MiB.
 
 #### Advanced
 
@@ -133,7 +133,7 @@ To investigate lag, enable **Settings → Advanced → TCP latency diagnostics**
 
 - **Маршрутизация.** При выборе **«Авто — маршрутизация Steam»** маршрут выбирает Steam. Чтобы выбрать реле для своего компьютера, переключитесь на **«Вручную»**, при необходимости нажмите **«Обновить измерения реле»**, затем выберите **«Локальный узел реле POP»** и нажмите **«Применить»**. Если Steam не может соединиться с выбранным реле, выберите другой узел или вернитесь в **«Авто»**.
 - **Как читать пинг и реле.** Пинг рядом с узлом в настройках измеряется от вашего компьютера до этого узла. **«Пинг»** в лобби показывает задержку соединения с другим игроком. В колонке **«Реле»** указан узел, который Steam сообщает для вашей стороны соединения, даже если это строка друга. Ваш узел может остаться прежним, когда друг меняет свой. Друг увидит результат у себя после переподключения.
-- **Лимит очереди на соединение.** Для обычной игры оставьте **«Авто — рекомендуемые 4 МиБ»**. Чтобы изменить объём данных, которые могут ожидать отправки, выберите **«Вручную»** и задайте **«Ручной лимит»** от 32 КиБ до 64 МиБ. Единицы выбираются рядом с числом.
+- **Лимит очереди на соединение.** Для обычной игры оставьте **«Авто — рекомендуемые 4 МиБ»**. TCP притормаживает раньше, если по оценке Steam данные будут слишком долго ждать отправки. Чтобы изменить максимальный размер буфера, выберите **«Вручную»** и задайте **«Ручной лимит»** от 32 КиБ до 64 МиБ.
 
 #### Дополнительно
 
