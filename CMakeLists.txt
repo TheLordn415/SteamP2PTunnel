@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     SteamP2PTunnel
-    VERSION 0.4.2
+    VERSION 0.4.3
     DESCRIPTION "TCP and UDP tunnel over SteamNetworkingSockets"
     LANGUAGES CXX
 )
@@ -26,6 +26,7 @@ configure_file(
     generated/steam_tunnel/version.hpp
     @ONLY
 )
+configure_file(cmake/version.rc.h.in generated/steam_tunnel/version.rc.h @ONLY)
 
 add_library(steam_tunnel_core STATIC
     src/client_listeners.cpp
@@ -169,6 +170,7 @@ install(FILES
     "${Steamworks_ROOT}/redistributable_bin/win64/steam_api64.dll"
     config/steam_appid.txt
     config/config.example.json
+    LICENSE.txt
     LICENSES.txt
     README.md
     USER-GUIDE.md

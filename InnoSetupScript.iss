@@ -60,6 +60,7 @@ Source: "{#PackageDir}\steam_appid.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\config.example.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\host.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\client.bat"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PackageDir}\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageDir}\USER-GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion

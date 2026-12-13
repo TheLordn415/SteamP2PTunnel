@@ -4,6 +4,7 @@
 #include "steam_tunnel/tcp_connector.hpp"
 #include "steam_tunnel/tunnel_protocol.hpp"
 #include "steam_tunnel/udp_forwarder.hpp"
+#include "steam_tunnel/version.hpp"
 
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
@@ -64,7 +65,8 @@ enum class ChannelState {
 struct TunnelSessionOptions {
     SessionRole role{};
     std::uint64_t remote_steam_id{};
-    SemanticVersion application_version{0, 4, 2};
+    SemanticVersion application_version{
+        application_version_major, application_version_minor, application_version_patch};
     ConnectionType connection_type{ConnectionType::tcp};
     std::array<std::uint8_t, 16> session_nonce{};
     std::string target_host{"127.0.0.1"};

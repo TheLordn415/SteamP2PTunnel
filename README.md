@@ -4,13 +4,13 @@
 <h1 align="center">Steam P2P Tunnel</h1>
 <p align="center">
   <img src="https://img.shields.io/badge/Language-C%2B%2B20-2563eb?style=plastic" alt="Language: C++20">
-  <img src="https://img.shields.io/badge/Version-0.4.2-8250df?style=plastic" alt="Version: 0.4.2">
+  <img src="https://img.shields.io/badge/Version-0.4.3-8250df?style=plastic" alt="Version: 0.4.3">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-147d71?style=plastic" alt="Platform: Windows 10/11 x64">
 </p>
 <p align="center">
-  <a href="https://github.com/TheLordn415/SteamP2PTunnel/releases/tag/0.4.2"><img src="https://img.shields.io/badge/Release-0.4.2-24292f?style=for-the-badge&amp;logo=github" alt="View release 0.4.2"></a>
-  <a href="https://github.com/TheLordn415/SteamP2PTunnel/releases/download/0.4.2/Steam-P2P-Tunnel-0.4.2-windows-x64-setup.exe"><img src="https://img.shields.io/badge/Download-Windows%20Installer-2563eb?style=for-the-badge" alt="Download Windows installer (.exe)"></a>
-  <a href="https://github.com/TheLordn415/SteamP2PTunnel/releases/download/0.4.2/Steam-P2P-Tunnel-0.4.2-windows-x64-portable.zip"><img src="https://img.shields.io/badge/Download-Portable%20ZIP-147d71?style=for-the-badge" alt="Download portable ZIP"></a>
+  <a href="https://github.com/TheLordn415/SteamP2PTunnel/releases/tag/0.4.3"><img src="https://img.shields.io/badge/Release-0.4.3-24292f?style=for-the-badge&amp;logo=github" alt="View release 0.4.3"></a>
+  <a href="https://github.com/TheLordn415/SteamP2PTunnel/releases/download/0.4.3/Steam-P2P-Tunnel-0.4.3-windows-x64-setup.exe"><img src="https://img.shields.io/badge/Download-Windows%20Installer-2563eb?style=for-the-badge" alt="Download Windows installer (.exe)"></a>
+  <a href="https://github.com/TheLordn415/SteamP2PTunnel/releases/download/0.4.3/Steam-P2P-Tunnel-0.4.3-windows-x64-portable.zip"><img src="https://img.shields.io/badge/Download-Portable%20ZIP-147d71?style=for-the-badge" alt="Download portable ZIP"></a>
 </p>
 <p align="center">
   <a href="#english">English</a> · <a href="#русский">Русский</a>

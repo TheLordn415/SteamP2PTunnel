@@ -341,7 +341,7 @@ void validate_config(const AppConfig& config) {
         throw ConfigError("target_port must be between 1 and 65535");
     }
     if (config.client_bind_host != "127.0.0.1") {
-        throw ConfigError("client_bind_host must be 127.0.0.1 in version 0.4.2");
+        throw ConfigError("client_bind_host must be 127.0.0.1");
     }
     if (config.client_port == 0U) {
         throw ConfigError("client_port must be between 1 and 65535");

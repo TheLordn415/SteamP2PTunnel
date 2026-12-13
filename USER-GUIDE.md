@@ -8,7 +8,7 @@
 
 ### Get started
 
-1. On both Windows PCs, use the same version of Steam P2P Tunnel. Run the Windows installer and open **Steam P2P Tunnel** from the Start menu, or extract the entire portable ZIP to a writable folder and run `steam-tunnel.exe`. [Downloads](https://github.com/TheLordn415/SteamP2PTunnel/releases/tag/0.4.2)
+1. On both Windows PCs, use the same version of Steam P2P Tunnel. Run the Windows installer and open **Steam P2P Tunnel** from the Start menu, or extract the entire portable ZIP to a writable folder and run `steam-tunnel.exe`. [Downloads](https://github.com/TheLordn415/SteamP2PTunnel/releases/latest)
 2. Open Steam and sign in on both PCs. Steam may show the tunnel as **Spacewar**.
 3. The app opens a local browser page with **Host** and **Client**. If the page did not open or you closed it, click the Steam P2P Tunnel icon in the Windows notification area. The tunnel keeps running with the browser closed.
 
@@ -92,7 +92,7 @@ To investigate lag, enable **Settings → Advanced → TCP and UDP diagnostics**
 
 ### Первый запуск
 
-1. На обоих компьютерах с Windows используйте одинаковую версию Steam P2P Tunnel. Запустите установщик Windows и откройте **Steam P2P Tunnel** из меню «Пуск» или распакуйте весь portable ZIP в папку с правом записи и запустите `steam-tunnel.exe`. [Скачать приложение](https://github.com/TheLordn415/SteamP2PTunnel/releases/tag/0.4.2)
+1. На обоих компьютерах с Windows используйте одинаковую версию Steam P2P Tunnel. Запустите установщик Windows и откройте **Steam P2P Tunnel** из меню «Пуск» или распакуйте весь portable ZIP в папку с правом записи и запустите `steam-tunnel.exe`. [Скачать приложение](https://github.com/TheLordn415/SteamP2PTunnel/releases/latest)
 2. Откройте Steam и войдите в аккаунт на обоих компьютерах. В Steam туннель может отображаться как **Spacewar**.
 3. Приложение открывает локальную страницу в браузере с выбором **«Хост»** или **«Клиент»**. Если страница не открылась или вы её закрыли, нажмите значок Steam P2P Tunnel в области уведомлений Windows. Туннель продолжает работать при закрытом браузере.
 

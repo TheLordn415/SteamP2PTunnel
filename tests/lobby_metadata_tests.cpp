@@ -10,7 +10,7 @@ steam_tunnel::LobbyMetadata valid_metadata() {
     return {
         .project_id = "steam-network-lobby",
         .protocol_version = "1",
-        .application_version = "0.4.2",
+        .application_version = std::string{steam_tunnel::application_version},
         .tunnel_type = "tcp",
         .host_steam_id = 76561198000000000ULL,
         .session_status = "waiting",
@@ -28,6 +28,7 @@ TEST_CASE("Matching Lobby metadata is accepted") {
 
     REQUIRE(result.valid);
     REQUIRE(result.error.empty());
+    REQUIRE(steam_tunnel::LobbyMetadata{}.application_version == steam_tunnel::application_version);
 }
 
 TEST_CASE("Client can adopt supported Host protocols while rejecting unrecognized types") {
