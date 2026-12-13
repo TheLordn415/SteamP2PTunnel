@@ -1126,6 +1126,7 @@ function renderFriends(panel) {
       : Math.max(panel.cooldowns.get(id) || 0, panel.sent.get(id) || 0) > performance.now()
         ? "friendSent" : "friendInvite";
     row.button.disabled = state !== "friendInvite" || panel.loading || !connectedUI;
+    row.button.dataset.inviteState = state;
     row.button.textContent = t(state);
     row.button.setAttribute("aria-label", state === "friendInvite"
       ? t("friendInviteLabel", { name: friend.nickname }) : t(state));

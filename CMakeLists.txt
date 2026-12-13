@@ -139,6 +139,8 @@ set_property(TARGET steam-tunnel APPEND PROPERTY LINK_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/logo.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/copy.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/check.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/friends.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/invite.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/power.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/flags/en.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/flags/ru.svg"

@@ -618,6 +618,10 @@ button:active:not(:disabled, [aria-disabled="true"]) {
   margin-left: auto;
 }
 .invite-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   min-height: 36px;
   padding: 7px 13px;
   border: 1px solid transparent;
@@ -627,6 +631,30 @@ button:active:not(:disabled, [aria-disabled="true"]) {
   font-size: 13px;
   font-weight: 650;
   line-height: 1.3;
+}
+#open-steam-friends {
+  --button-icon: url("/assets/friends.svg");
+}
+.friend-row .invite-primary {
+  inline-size: 136px;
+}
+.invite-primary[data-invite-state="friendInvite"],
+.invite-primary[data-invite-state="friendInviting"] {
+  --button-icon: url("/assets/invite.svg");
+}
+.invite-primary[data-invite-state="friendSent"] {
+  --button-icon: url("/assets/check.svg");
+}
+#open-steam-friends::before,
+.invite-primary[data-invite-state="friendInvite"]::before,
+.invite-primary[data-invite-state="friendInviting"]::before,
+.invite-primary[data-invite-state="friendSent"]::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  flex: none;
+  background: currentColor;
+  mask: var(--button-icon) center / contain no-repeat;
 }
 .invite-primary:disabled {
   opacity: 1;
