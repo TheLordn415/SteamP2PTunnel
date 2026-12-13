@@ -68,6 +68,10 @@ Language and log level changes keep the connection open. When a network change r
 | **TCP and UDP diagnostics** | Enable on both PCs to record network timings and UDP drops while you play. Click **Apply** to start or stop recording during a session. |
 | **Enable browser interface in CLI mode** | Applies when starting from the command line. A normal launch from the Start menu or executable always has a browser interface. |
 
+#### Updates
+
+Open **Settings → Updates** to see your current version or click **Check for updates**. The app also checks in the background at startup, at most once every 24 hours. When a new stable release is available, **Open release on GitHub** takes you to its downloads for the Windows installer and portable ZIP. Choose **Later** to dismiss that version's notification. Update both the host and client before playing together.
+
 ### Logs and troubleshooting
 
 Open **Logs** next to **Settings**. Use **Pause** or **Jump to latest** to control the live view. The window shows up to 1 MiB of recent entries. **Copy all** and **Save as…** include the full active log file. Changes to the log level are under **Settings → Advanced**.
@@ -147,6 +151,10 @@ To investigate lag, enable **Settings → Advanced → TCP and UDP diagnostics**
 | **Уровень логирования** | Для обычной работы оставьте **«Информация»**. При диагностике соединения выберите **«Отладка»**. |
 | **Диагностика TCP и UDP** | Включите на обоих компьютерах, чтобы записывать сетевые задержки и потери UDP во время игры. Кнопка **«Применить»** запускает или останавливает запись прямо во время сессии. |
 | **Включать браузерный интерфейс в CLI** | Действует при запуске из командной строки. При обычном запуске из меню «Пуск» или через exe браузерный интерфейс доступен всегда. |
+
+#### Обновления
+
+Откройте **Настройки → Обновления**. Здесь указана текущая версия и доступна кнопка **«Проверить обновления»**. Приложение также проверяет обновления в фоне при запуске, не чаще раза в сутки. Когда выходит стабильная версия, кнопка **«Открыть релиз на GitHub»** ведёт к установщику Windows и portable ZIP. Кнопка **«Позже»** скрывает уведомление об этой версии. Перед совместной игрой обновите и хост, и клиент.
 
 ### Журнал и решение проблем
 

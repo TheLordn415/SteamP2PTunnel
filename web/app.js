@@ -99,6 +99,16 @@ const texts = {
     "Позиція журналу змінилася. Відкрийте журнал знову.",
   ],
   settings: ["Settings", "Настройки", "Налаштування"],
+  updates: ["Updates", "Обновления", "Оновлення"],
+  currentVersion: ["Current version", "Текущая версия", "Поточна версія"],
+  checkUpdates: ["Check for updates", "Проверить обновления", "Перевірити оновлення"],
+  updateAvailable: ["Update available", "Доступно обновление", "Доступне оновлення"],
+  updateVersion: ["Version {version} is available.", "Доступна версия {version}.", "Доступна версія {version}."],
+  updateCheckRunning: ["Checking GitHub for updates…", "Проверяем обновления на GitHub…", "Перевіряємо оновлення на GitHub…"],
+  updateCurrent: ["No updates available.", "Обновлений нет.", "Оновлень немає."],
+  updateCheckFailed: ["Couldn’t check for updates. Try again.", "Не удалось проверить обновления. Попробуйте ещё раз.", "Не вдалося перевірити оновлення. Спробуйте ще раз."],
+  openRelease: ["Open release on GitHub", "Открыть релиз на GitHub", "Відкрити реліз на GitHub"],
+  updateLater: ["Later", "Позже", "Пізніше"],
   chooseTitle: ["Choose your role", "Выберите режим", "Виберіть режим"],
   chooseHint: [
     "Share your local server or connect to a friend's lobby.",
@@ -666,6 +676,15 @@ let draft = null,
   applying = false,
   seenInvite = "0",
   toastTimer;
+const dismissedUpdateKey = "steam-tunnel-dismissed-update";
+let dismissedUpdate = "",
+  updateRequestPending = false,
+  updateRequestFailed = false;
+try {
+  dismissedUpdate = localStorage.getItem(dismissedUpdateKey) || "";
+} catch {
+  // The popup can still be dismissed for this tab when local storage is unavailable.
+}
 const pending = new Map(),
   rows = new Map();
 let logCursor = "",
@@ -869,6 +888,7 @@ async function refresh() {
   } finally {
     refreshing = false;
     updateLogState();
+    renderUpdate();
   }
 }
 async function poll() {
@@ -982,6 +1002,7 @@ function render(snapshot) {
     localize();
     return;
   }
+  renderUpdate();
   const phase = snapshot.application.phase;
   $("progress-title").textContent = t(phase);
   $("progress-hint").textContent = t(
@@ -1397,6 +1418,7 @@ function openSettings() {
   $("settings-error").hidden = true;
   updateRelays();
   updateSettingsState();
+  renderUpdate();
   if (!$("settings-dialog").open) {
     $("tab-basic").click();
     $("settings-dialog").showModal();
@@ -1558,6 +1580,71 @@ $("quit").onclick = async () => {
 $("retry-steam").onclick = () => command("retry_steam").catch(showError);
 $("refresh-relays").onclick = () => command("relays").catch(showError);
 $("open-settings").onclick = openSettings;
+
+function renderUpdate() {
+  const update = data?.update;
+  if (update?.state === "checking") updateRequestFailed = false;
+  const checking = updateRequestPending || update?.state === "checking";
+  const failed = updateRequestFailed || update?.state === "failed";
+  const available = !!(update?.version && update.url);
+  const detail = available ? t("updateVersion", { version: update.version }) : "";
+  const status = checking ? t("updateCheckRunning")
+    : failed ? t("updateCheckFailed")
+    : available ? detail
+    : update?.state === "checked" ? t("updateCurrent") : "";
+  $("current-version").textContent = data?.application.version || "—";
+  const statusLabel = $("update-status");
+  if (statusLabel.textContent !== status) statusLabel.textContent = status;
+  $("check-updates").setAttribute("aria-disabled", String(checking || !connectedUI));
+  const releaseLink = $("settings-release-link");
+  releaseLink.hidden = !available || checking || failed;
+  if (available) {
+    releaseLink.href = update.url;
+    $("update-popup-link").href = update.url;
+  }
+
+  const popup = $("update-popup");
+  popup.hidden = !available || update.version === dismissedUpdate;
+  const popupDetail = $("update-popup-detail");
+  if (popupDetail.textContent !== detail) popupDetail.textContent = detail;
+}
+
+function dismissUpdate() {
+  dismissedUpdate = data?.update?.version || "";
+  try {
+    localStorage.setItem(dismissedUpdateKey, dismissedUpdate);
+  } catch {
+    // Keep the dismissal in memory for this tab.
+  }
+  renderUpdate();
+  $("open-settings").focus();
+}
+
+$("check-updates").onclick = async () => {
+  if ($("check-updates").getAttribute("aria-disabled") === "true") return;
+  updateRequestPending = true;
+  updateRequestFailed = false;
+  renderUpdate();
+  try {
+    await command("check_updates", {}, 10000);
+  } catch {
+    updateRequestFailed = true;
+  } finally {
+    updateRequestPending = false;
+    renderUpdate();
+  }
+};
+$("dismiss-update").onclick = dismissUpdate;
+$("update-popup-link").onclick = dismissUpdate;
+$("update-popup").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") dismissUpdate();
+});
+window.addEventListener("storage", (event) => {
+  if (event.key !== dismissedUpdateKey) return;
+  dismissedUpdate = event.newValue || "";
+  renderUpdate();
+});
+
 $("close-settings").onclick = () => closeSettings().catch(showError);
 $("settings-dialog").oncancel = (event) => {
   event.preventDefault();

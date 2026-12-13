@@ -25,7 +25,8 @@ enum class ControlAction {
     copy_logs,
     save_logs,
     load_friends,
-    invite_friend
+    invite_friend,
+    check_updates
 };
 
 /** @brief Owned, validated command crossing from HTTP to the Steam thread. */

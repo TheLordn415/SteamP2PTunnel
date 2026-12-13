@@ -1,6 +1,7 @@
 #pragma once
 
 #include "steam_tunnel/control.hpp"
+#include "steam_tunnel/update_checker.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -79,6 +80,7 @@ struct StatusSnapshot {
     bool log_operation_busy{};
     std::string ui_url;
     std::string target_address;
+    UpdateStatus update;
 };
 
 /**

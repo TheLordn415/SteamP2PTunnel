@@ -69,6 +69,13 @@ std::string serialize_status_snapshot(const StatusSnapshot& snapshot) {
     const auto generated_at = std::chrono::duration_cast<std::chrono::milliseconds>(
                                   snapshot.generated_at.time_since_epoch())
                                   .count();
+    std::string_view update_state = "idle";
+    switch (snapshot.update.state) {
+    case UpdateCheckState::checking: update_state = "checking"; break;
+    case UpdateCheckState::checked: update_state = "checked"; break;
+    case UpdateCheckState::failed: update_state = "failed"; break;
+    case UpdateCheckState::idle: break;
+    }
     const Json document{
         {"schema_version", snapshot.schema_version},
         {"application",
@@ -102,6 +109,9 @@ std::string serialize_status_snapshot(const StatusSnapshot& snapshot) {
         {"relays", Json::parse(snapshot.relays_json)},
         {"relay_measuring", snapshot.relay_measuring},
         {"log_operation_busy", snapshot.log_operation_busy},
+        {"update", {{"state", update_state},
+                    {"version", snapshot.update.available ? snapshot.update.available->version : ""},
+                    {"url", snapshot.update.available ? snapshot.update.available->url : ""}}},
         {"ui_url", snapshot.ui_url},
         {"generated_at_unix_ms", generated_at},
     };

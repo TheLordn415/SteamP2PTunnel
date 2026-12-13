@@ -216,6 +216,8 @@ TEST_CASE("JSON controls require an origin and token and read fragmented bodies"
         [&](steam_tunnel::ControlCommand c) {
             if (c.action == steam_tunnel::ControlAction::leave)
                 ++accepted;
+            if (c.action == steam_tunnel::ControlAction::check_updates)
+                accepted += 2;
             return true;
         });
     const auto port = server->start(0);
@@ -268,6 +270,15 @@ TEST_CASE("JSON controls require an origin and token and read fragmented bodies"
     REQUIRE(error == asio::error::eof);
     REQUIRE(reply.starts_with("HTTP/1.1 202 Accepted"));
     REQUIRE(accepted == 1U);
+
+    const std::string update = R"({"action":"check_updates","id":"manual-update"})";
+    const auto update_headers =
+        "Content-Type: application/json\r\nContent-Length: " + std::to_string(update.size()) + "\r\n";
+    CHECK(request(port, "/api/commands", "POST", update_headers, update)
+              .starts_with("HTTP/1.1 403"));
+    CHECK(request(port, "/api/commands", "POST", update_headers + auth, update)
+              .starts_with("HTTP/1.1 202"));
+    CHECK(accepted == 3U);
 }
 
 TEST_CASE("Status HTTP server exposes web assets and immutable JSON snapshot") {

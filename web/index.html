@@ -376,6 +376,15 @@
     <p id="setup-announcement" class="visually-hidden" role="status"></p>
     <p id="copy-announcement" class="visually-hidden" role="status"></p>
     <div id="toast" class="toast" role="status" hidden></div>
+    <aside id="update-popup" class="update-popup" aria-labelledby="update-popup-title" hidden>
+      <h2 id="update-popup-title" data-i18n="updateAvailable">Update available</h2>
+      <p id="update-popup-detail" role="status"></p>
+      <div class="update-actions">
+        <a id="update-popup-link" class="primary" target="_blank" rel="noopener noreferrer"
+          data-i18n="openRelease">Open release on GitHub</a>
+        <button id="dismiss-update" class="quiet" type="button" data-i18n="updateLater">Later</button>
+      </div>
+    </aside>
 
     <dialog id="friends-dialog" aria-labelledby="friends-title">
       <div class="friends-layout">
@@ -442,6 +451,17 @@
             data-i18n="advanced"
           >
             Advanced
+          </button><button
+            type="button"
+            role="tab"
+            id="tab-updates"
+            aria-controls="settings-updates"
+            aria-selected="false"
+            tabindex="-1"
+            data-tab="updates"
+            data-i18n="updates"
+          >
+            Updates
           </button>
         </div>
         <div class="settings-content">
@@ -702,6 +722,22 @@
               The browser interface always runs in GUI mode. AppID 480 and the
               local bind address are fixed.
             </p>
+          </section>
+          <section id="settings-updates" role="tabpanel" aria-labelledby="tab-updates" hidden>
+            <div class="update-section">
+              <div class="update-version">
+                <span data-i18n="currentVersion">Current version</span>
+                <strong id="current-version">—</strong>
+              </div>
+              <p id="update-status" class="muted" role="status"></p>
+              <div class="update-actions">
+                <button id="check-updates" class="primary" type="button" data-i18n="checkUpdates">
+                  Check for updates
+                </button>
+                <a id="settings-release-link" class="secondary" target="_blank" rel="noopener noreferrer"
+                  data-i18n="openRelease" hidden>Open release on GitHub</a>
+              </div>
+            </div>
           </section>
           <p class="form-error" id="settings-error" role="status" hidden></p>
         </div>

@@ -50,6 +50,7 @@ add_library(steam_tunnel_core STATIC
     src/tunnel_protocol.cpp
     src/tunnel_session.cpp
     src/udp_forwarder.cpp
+    src/update_checker.cpp
 )
 
 target_compile_features(steam_tunnel_core PUBLIC cxx_std_20)
@@ -68,6 +69,9 @@ target_link_libraries(steam_tunnel_core
         ole32
         uuid
         spdlog::spdlog
+    PRIVATE
+        advapi32
+        winhttp
 )
 target_compile_definitions(steam_tunnel_core
     PUBLIC
@@ -204,6 +208,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
         tests/status_page_opener_tests.cpp
         tests/steam_transport_tests.cpp
         tests/tunnel_protocol_tests.cpp
+        tests/update_checker_tests.cpp
     )
     add_executable(steam_tunnel_integration_tests
         tests/client_listeners_tests.cpp
@@ -258,7 +263,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     add_test(NAME application_version COMMAND steam-tunnel version)
     set_tests_properties(application_version PROPERTIES
         LABELS "smoke"
-        PASS_REGULAR_EXPRESSION "Steam P2P Tunnel 0.4.2"
+        PASS_REGULAR_EXPRESSION "Steam P2P Tunnel ${PROJECT_VERSION}"
     )
     add_test(NAME application_help COMMAND steam-tunnel --help)
     set_tests_properties(application_help PROPERTIES

@@ -16,6 +16,7 @@
 #include "steam_tunnel/steam_runtime.hpp"
 #include "steam_tunnel/steam_transport.hpp"
 #include "steam_tunnel/tunnel_session.hpp"
+#include "steam_tunnel/update_checker.hpp"
 #include "steam_tunnel/version.hpp"
 
 #include <asio/executor_work_guard.hpp>
@@ -327,6 +328,7 @@ class Application::Impl final {
 
         try {
             if (gui_mode_) {
+                static_cast<void>(request_update_check(true));
                 publish_status_snapshot();
                 start_status_page(paths.status_web_root);
             }
@@ -670,6 +672,7 @@ class Application::Impl final {
         snapshot.config_revision = config_revision_;
         snapshot.operations = command_results_;
         snapshot.log_operation_busy = log_actions_ && log_actions_->busy();
+        snapshot.update = update_checker_.snapshot();
         snapshot.busy = snapshot.busy || !active_command_.empty();
         if (status_http_server_)
             snapshot.ui_url =
@@ -750,6 +753,16 @@ class Application::Impl final {
                                                       : spdlog::level::from_str(next.log_level));
     }
 
+    bool request_update_check(bool automatic = false) {
+        try {
+            update_checker_.check(automatic);
+            return true;
+        } catch (const std::exception& error) {
+            spdlog::warn("Unable to start update check: {}", error.what());
+            return false;
+        }
+    }
+
     void drain_commands() {
         if (log_actions_) {
             for (auto& completed : log_actions_->take_results()) {
@@ -769,6 +782,14 @@ class Application::Impl final {
             if (std::ranges::any_of(command_results_,
                                     [&](const auto& r) { return r.id == command.id; }))
                 continue;
+            if (command.action == ControlAction::check_updates) {
+                const bool started = request_update_check();
+                command_results_.push_back({command.id, started ? "succeeded" : "failed",
+                                            started ? "" : "updateCheckFailed", {}});
+                trim_command_results();
+                publish_status_snapshot();
+                continue;
+            }
             if (command.action == ControlAction::copy_logs ||
                 command.action == ControlAction::save_logs) {
                 ControlResult result{command.id};
@@ -2483,6 +2504,7 @@ class Application::Impl final {
         steam_runtime_.reset();
         signal_guard_.reset();
         desktop_shell_.reset();
+        update_checker_.stop();
 
         if (logging_initialized_) {
             spdlog::info("Steam P2P Tunnel stopped");
@@ -2503,6 +2525,7 @@ class Application::Impl final {
     std::shared_ptr<LogFile> log_file_;
     std::unique_ptr<spdlog::logger> diagnostics_logger_;
     std::unique_ptr<LogActions> log_actions_;
+    UpdateChecker update_checker_;
     CliOptions options_;
     Command role_{Command::gui};
     bool gui_mode_{};

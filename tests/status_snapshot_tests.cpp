@@ -95,3 +95,16 @@ TEST_CASE("Runtime target addresses do not overwrite saved configuration") {
     REQUIRE(document.at("config").at("target_port") == 25565);
     REQUIRE(document.at("application").at("target_address") == "[::1]:28015");
 }
+
+TEST_CASE("Update status keeps the installed version and release link separate") {
+    steam_tunnel::StatusSnapshot snapshot;
+    snapshot.application_version = "0.4.2";
+    snapshot.update = {steam_tunnel::UpdateCheckState::checked,
+                       steam_tunnel::PublishedRelease{
+                           "0.4.10", "https://github.com/TheLordn415/SteamP2PTunnel/releases/tag/0.4.10"}};
+    const auto document = nlohmann::json::parse(steam_tunnel::serialize_status_snapshot(snapshot));
+    REQUIRE(document.at("application").at("version") == "0.4.2");
+    REQUIRE(document.at("update").at("state") == "checked");
+    REQUIRE(document.at("update").at("version") == "0.4.10");
+    REQUIRE(document.at("update").at("url") == snapshot.update.available->url);
+}

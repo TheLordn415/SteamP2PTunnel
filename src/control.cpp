@@ -22,7 +22,8 @@ ControlCommand parse_control_command(const std::string_view document) {
         const std::string action = json.at("action").get<std::string>();
         constexpr std::array names{"host",  "client",      "join",     "leave",    "cancel",
                                    "apply", "retry_steam", "relays",   "shutdown", "decline_invite",
-                                   "kick",  "copy_logs",   "save_logs", "load_friends", "invite_friend"};
+                                   "kick", "copy_logs", "save_logs", "load_friends", "invite_friend",
+                                   "check_updates"};
         ControlCommand result;
         bool found{};
         for (std::size_t i = 0; i < names.size(); ++i) {
