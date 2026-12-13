@@ -245,6 +245,11 @@ bool LobbyManager::invite_friends() const {
     return true;
 }
 
+bool LobbyManager::invite_friend(const std::uint64_t steam_id) const {
+    return lobby_id_ != 0U &&
+           SteamMatchmaking()->InviteUserToLobby(CSteamID{lobby_id_}, CSteamID{steam_id});
+}
+
 std::vector<std::uint64_t> LobbyManager::members() const {
     std::vector<std::uint64_t> result;
     if (lobby_id_ == 0U) {

@@ -33,6 +33,7 @@ add_library(steam_tunnel_core STATIC
     src/config.cpp
     src/control.cpp
     src/desktop_shell.cpp
+    src/lobby_invitations.cpp
     src/log_file.cpp
     src/log_actions.cpp
     src/logging.cpp

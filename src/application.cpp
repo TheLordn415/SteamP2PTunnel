@@ -422,6 +422,9 @@ class Application::Impl final {
 
     void stop_session() {
         session_reset_pending_ = false;
+        invitations_.begin_lobby(0);
+        friend_list_ = {};
+        published_friends_.store({});
         stop_receive_thread();
         // Drain cancellation handlers before reusing ports or destroying transport callbacks.
         client_delivery_.store({});
@@ -600,7 +603,8 @@ class Application::Impl final {
             [this] { return status_snapshot_.load(std::memory_order_acquire); },
             [this](const std::uint64_t steam_id) { return enqueue_kick_request(steam_id); },
             [this](ControlCommand command) { return enqueue_command(std::move(command)); },
-            [file = log_file_](std::string_view cursor) { return file->read(cursor); });
+            [file = log_file_](std::string_view cursor) { return file->read(cursor); },
+            [this] { return published_friends_.load(); });
         std::uint16_t selected_port{};
         try {
             selected_port = status_http_server_->start(config_.web_ui_port);
@@ -712,7 +716,8 @@ class Application::Impl final {
             http_io_context_, paths.status_web_root, [this] { return status_snapshot_.load(); },
             [this](std::uint64_t id) { return enqueue_kick_request(id); },
             [this](ControlCommand c) { return enqueue_command(std::move(c)); },
-            [file = log_file_](std::string_view cursor) { return file->read(cursor); });
+            [file = log_file_](std::string_view cursor) { return file->read(cursor); },
+            [this] { return published_friends_.load(); });
         static_cast<void>(server->start(next.web_ui_port));
         return server;
     }
@@ -890,6 +895,15 @@ class Application::Impl final {
                 } else if (command.action == ControlAction::decline_invite) {
                     pending_invite_ = 0;
                     complete_command();
+                } else if (command.action == ControlAction::load_friends ||
+                           command.action == ControlAction::invite_friend) {
+                    try {
+                        complete_command(handle_friends_command(command));
+                    } catch (const std::exception& error) {
+                        spdlog::warn("Steam friends command failed: {}", error.what());
+                        complete_command(command.action == ControlAction::load_friends
+                                             ? "friends_unavailable" : "friend_invite_failed");
+                    }
                 } else if (command.action == ControlAction::kick) {
                     if (role_ != Command::host || !lobby_manager_ ||
                         !lobby_manager_->is_member(command.lobby_id) ||
@@ -924,6 +938,90 @@ class Application::Impl final {
         }
         if (shutdown_deadline_ && now >= *shutdown_deadline_)
             stop_requested_ = true;
+    }
+
+    std::string handle_friends_command(const ControlCommand& command) {
+        if (role_ != Command::host)
+            return "host_only";
+        if (!steam_runtime_ || !steam_runtime_->logged_on())
+            return "steam_unavailable";
+        if (phase_ != "lobby" || !lobby_manager_ || lobby_manager_->lobby_id() != command.lobby_id ||
+            lobby_manager_->owner_id() != steam_runtime_->current_user_id())
+            return "friends_lobby_changed";
+
+        invitations_.begin_lobby(command.lobby_id);
+        if (command.action == ControlAction::load_friends) {
+            std::vector<SteamFriend> friends;
+            try {
+                friends = steam_runtime_->friends();
+            } catch (const SteamRuntimeError&) {
+                return "friends_unavailable";
+            }
+            std::ranges::sort(friends, {}, &SteamFriend::steam_id);
+            const bool same_lobby = friend_list_.lobby_id == command.lobby_id;
+            for (auto& entry : friends) {
+                entry.invite_again_at = invitations_.invite_again_at(entry.steam_id);
+                if (same_lobby) {
+                    const auto old = std::ranges::lower_bound(friend_list_.friends, entry.steam_id,
+                                                               {}, &SteamFriend::steam_id);
+                    if (old != friend_list_.friends.end() && old->steam_id == entry.steam_id)
+                        entry.avatar = old->avatar;
+                }
+            }
+            friend_list_ = {command.lobby_id, std::move(friends)};
+            next_friend_avatar_ = 0;
+            friend_avatar_passes_ = 3;
+            next_friend_avatar_batch_ = {};
+            friend_avatars_dirty_ = false;
+            publish_friends();
+            return {};
+        }
+
+        const auto id = command.friend_id;
+        const auto error = invitations_.send(command.lobby_id, id, steam_runtime_->is_friend(id),
+                                             lobby_manager_->is_member(id), kicked_members_.contains(id),
+                                             InviteClock::now(), [this, id] {
+                                                 return lobby_manager_->invite_friend(id);
+                                             });
+        if (error.empty()) {
+            const auto entry = std::ranges::lower_bound(friend_list_.friends, id, {},
+                                                        &SteamFriend::steam_id);
+            if (entry != friend_list_.friends.end() && entry->steam_id == id) {
+                entry->invite_again_at = invitations_.invite_again_at(id);
+                publish_friends();
+            }
+        }
+        return std::string{error};
+    }
+
+    void publish_friends() {
+        published_friends_.store(std::make_shared<const FriendListSnapshot>(friend_list_));
+        next_friend_avatar_publication_ = InviteClock::now() + std::chrono::milliseconds{200};
+        friend_avatars_dirty_ = false;
+    }
+
+    void load_friend_avatars() {
+        if (friend_list_.lobby_id == 0 || friend_avatar_passes_ == 0)
+            return;
+        const auto now = InviteClock::now();
+        if (now < next_friend_avatar_batch_)
+            return;
+        constexpr std::size_t batch_size = 8;
+        const auto end = std::min(next_friend_avatar_ + batch_size, friend_list_.friends.size());
+        for (; next_friend_avatar_ < end; ++next_friend_avatar_) {
+            auto& entry = friend_list_.friends[next_friend_avatar_];
+            if (!entry.avatar) {
+                entry.avatar = steam_runtime_->friend_avatar(entry.steam_id);
+                friend_avatars_dirty_ = friend_avatars_dirty_ || static_cast<bool>(entry.avatar);
+            }
+        }
+        if (end == friend_list_.friends.size()) {
+            --friend_avatar_passes_;
+            next_friend_avatar_ = 0;
+            next_friend_avatar_batch_ = now + std::chrono::milliseconds{500};
+        }
+        if (friend_avatars_dirty_ && (now >= next_friend_avatar_publication_ || friend_avatar_passes_ == 0))
+            publish_friends();
     }
 
     std::string cached_nickname(const std::uint64_t steam_id) {
@@ -2279,6 +2377,7 @@ class Application::Impl final {
                 measure(LoopStage::maintenance, [this] {
                     poll_client_reconnect();
                     poll_pop_fallback();
+                    load_friend_avatars();
                 });
             }
             measure(LoopStage::status, [this] { poll_status_snapshot(); });
@@ -2464,6 +2563,14 @@ class Application::Impl final {
     std::unordered_map<std::uint64_t, CachedNickname> nickname_cache_;
     std::unordered_set<std::uint64_t> kicked_members_;
     std::atomic<std::shared_ptr<const StatusSnapshot>> status_snapshot_;
+    LobbyInvitations invitations_;
+    FriendListSnapshot friend_list_;
+    std::atomic<std::shared_ptr<const FriendListSnapshot>> published_friends_;
+    std::size_t next_friend_avatar_{};
+    unsigned friend_avatar_passes_{};
+    bool friend_avatars_dirty_{};
+    InviteClock::time_point next_friend_avatar_batch_{};
+    InviteClock::time_point next_friend_avatar_publication_{};
     std::chrono::steady_clock::time_point next_status_snapshot_{};
     std::chrono::steady_clock::time_point next_lobby_health_check_{};
 

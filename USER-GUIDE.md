@@ -20,7 +20,7 @@ Use the language menu in the top-right corner to switch between English, Russian
 
 1. Start your game server. In the browser, choose **Host** and enter its **Server port**. Pick **TCP**, **UDP**, or **BOTH** according to what your game server uses.
 2. Under **Lobby access**, choose **Friends only** or **By invitation**. Click **Create lobby**.
-3. For a friends-only lobby, click **Copy** next to **Lobby ID** to share it with a Steam friend, or send a Steam invite. For an invitation-only lobby, use **Open Steam friends** and send the invite through Steam.
+3. Click **Open Steam friends**, find your friend by nickname, and click **Invite**. Steam delivers the invitation. The button shows **Sent** for 60 seconds before you can invite the same friend again. In a friends-only lobby, you can also share the **Lobby ID**.
 
 **On the client PC**
 
@@ -100,7 +100,7 @@ To investigate lag, enable **Settings → Advanced → TCP and UDP diagnostics**
 
 1. Запустите игровой сервер. В браузере выберите **«Хост»** и укажите **«Порт сервера»**. В поле **«Протокол хоста»** выберите **TCP**, **UDP** или **BOTH** в зависимости от сервера.
 2. В поле **«Доступ к лобби»** выберите **«Только друзья»** или **«По приглашению»**, затем нажмите **«Создать лобби»**.
-3. Для лобби «Только друзья» нажмите **«Копировать»** рядом с **Lobby ID**, чтобы передать его другу, или отправьте приглашение Steam. Для закрытого лобби нажмите **«Открыть друзей Steam»** и отправьте приглашение через Steam.
+3. Нажмите **«Открыть друзей Steam»**, найдите друга по нику и нажмите **«Пригласить»**. Друг получит приглашение в Steam. Кнопка показывает **«Отправлено»** в течение 60 секунд, после чего приглашение можно повторить. Для лобби **«Только друзья»** можно также передать другу **Lobby ID**.
 
 **На компьютере клиента**
 

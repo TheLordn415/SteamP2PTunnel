@@ -23,7 +23,9 @@ enum class ControlAction {
     decline_invite,
     kick,
     copy_logs,
-    save_logs
+    save_logs,
+    load_friends,
+    invite_friend
 };
 
 /** @brief Owned, validated command crossing from HTTP to the Steam thread. */
@@ -32,6 +34,7 @@ struct ControlCommand {
     std::string id;
     std::uint64_t revision{};
     std::uint64_t lobby_id{};
+    std::uint64_t friend_id{};
     std::optional<AppConfig> config;
     bool confirmed{};
 };

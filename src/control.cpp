@@ -16,13 +16,13 @@ ControlCommand parse_control_command(const std::string_view document) {
         for (const auto& [key, value] : json.items()) {
             static_cast<void>(value);
             if (key != "action" && key != "id" && key != "revision" && key != "lobby_id" &&
-                key != "config" && key != "confirmed")
+                key != "config" && key != "confirmed" && key != "friend_id")
                 throw ConfigError("Unknown command field");
         }
         const std::string action = json.at("action").get<std::string>();
         constexpr std::array names{"host",  "client",      "join",     "leave",    "cancel",
                                    "apply", "retry_steam", "relays",   "shutdown", "decline_invite",
-                                   "kick",  "copy_logs",   "save_logs"};
+                                   "kick",  "copy_logs",   "save_logs", "load_friends", "invite_friend"};
         ControlCommand result;
         bool found{};
         for (std::size_t i = 0; i < names.size(); ++i) {
@@ -58,12 +58,25 @@ ControlCommand parse_control_command(const std::string_view document) {
             if (error != std::errc{} || end != text.data() + text.size() || result.lobby_id == 0)
                 throw ConfigError("Invalid Lobby or Steam ID");
         }
+        if (json.contains("friend_id")) {
+            if (result.action != ControlAction::invite_friend)
+                throw ConfigError("Unexpected friend ID");
+            const auto text = json["friend_id"].get<std::string>();
+            const auto [end, error] =
+                std::from_chars(text.data(), text.data() + text.size(), result.friend_id);
+            if (error != std::errc{} || end != text.data() + text.size() || result.friend_id == 0)
+                throw ConfigError("Invalid friend Steam ID");
+        }
         if ((result.action == ControlAction::apply || result.action == ControlAction::host) &&
             !result.config)
             throw ConfigError("Configuration is required");
-        if ((result.action == ControlAction::join || result.action == ControlAction::kick) &&
+        if ((result.action == ControlAction::join || result.action == ControlAction::kick ||
+             result.action == ControlAction::load_friends ||
+             result.action == ControlAction::invite_friend) &&
             result.lobby_id == 0)
             throw ConfigError("Lobby or Steam ID is required");
+        if (result.action == ControlAction::invite_friend && result.friend_id == 0)
+            throw ConfigError("Friend Steam ID is required");
         return result;
     } catch (const nlohmann::json::exception& error) {
         throw ConfigError(std::string{"Invalid command: "} + error.what());

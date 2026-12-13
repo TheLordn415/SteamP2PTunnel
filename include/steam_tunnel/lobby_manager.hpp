@@ -130,6 +130,8 @@ class LobbyManager final {
 
     /** @brief Opens the Steam Overlay invitation dialog for the current Lobby. */
     [[nodiscard]] bool invite_friends() const;
+    /** @brief Asks Steam to send an invitation to an individual user from this lobby. */
+    [[nodiscard]] bool invite_friend(std::uint64_t steam_id) const;
 
     /** @brief Returns all current Lobby member SteamIDs. */
     [[nodiscard]] std::vector<std::uint64_t> members() const;

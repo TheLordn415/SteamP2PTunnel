@@ -8,6 +8,7 @@
 
 #include <asio/io_context.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -51,6 +52,8 @@ int main(int argc, char* argv[]) {
     current->relays_json =
         R"([{"code":"fra","ping_ms":28},{"code":"waw","ping_ms":37},{"code":"ams","ping_ms":45}])";
     std::atomic<std::shared_ptr<const steam_tunnel::StatusSnapshot>> published{current};
+    std::atomic<std::shared_ptr<const steam_tunnel::FriendListSnapshot>> published_friends;
+    steam_tunnel::LobbyInvitations invitations;
     std::mutex mutex;
     std::vector<steam_tunnel::ControlCommand> pending;
     auto server = std::make_shared<steam_tunnel::StatusHttpServer>(
@@ -61,7 +64,8 @@ int main(int argc, char* argv[]) {
             pending.push_back(std::move(command));
             return true;
         },
-        [log_file](std::string_view cursor) { return log_file->read(cursor); });
+        [log_file](std::string_view cursor) { return log_file->read(cursor); },
+        [&] { return published_friends.load(); });
     const auto port = server->start(49363);
     current->ui_url = "http://127.0.0.1:" + std::to_string(port) + "/";
     std::cout << current->ui_url << std::endl;
@@ -112,6 +116,42 @@ int main(int argc, char* argv[]) {
                         result.state = "failed";
                         result.error_code = "log_operation_busy";
                     }
+                } else if (command.action == ControlAction::load_friends ||
+                           command.action == ControlAction::invite_friend) {
+                    if (next->mode != "host" || next->lobby_id != command.lobby_id) {
+                        result.error_code = "friends_lobby_changed";
+                    } else {
+                        invitations.begin_lobby(next->lobby_id);
+                        auto list = std::make_shared<steam_tunnel::FriendListSnapshot>();
+                        list->lobby_id = next->lobby_id;
+                        auto avatar = std::make_shared<steam_tunnel::FriendAvatar>();
+                        for (std::size_t index = 0; index < avatar->size(); index += 4) {
+                            (*avatar)[index] = 75;
+                            (*avatar)[index + 1] = 180;
+                            (*avatar)[index + 2] = 140;
+                        }
+                        list->friends = {
+                            {.steam_id = 76561198000000002ULL, .nickname = "Друг із довгим ім’ям", .online = true},
+                            {.steam_id = 76561198000000003ULL, .nickname = "Alex", .online = true, .avatar = avatar},
+                            {.steam_id = 76561198000000004ULL, .nickname = "ОЛЕКСІЙ — дуже довгий нік гравця для тесту", .online = true},
+                            {.steam_id = 76561198000000005ULL, .nickname = "Alex", .online = false},
+                            {.steam_id = 76561198000000006ULL, .nickname = "<b>Offline</b>", .online = false},
+                        };
+                        if (command.action == ControlAction::invite_friend) {
+                            const auto match = std::ranges::find(list->friends, command.friend_id,
+                                                                 &steam_tunnel::SteamFriend::steam_id);
+                            result.error_code = invitations.send(
+                                command.lobby_id, command.friend_id, match != list->friends.end(),
+                                command.friend_id == 76561198000000002ULL, false,
+                                steam_tunnel::InviteClock::now(),
+                                [&] { return command.friend_id != 76561198000000006ULL; });
+                        }
+                        for (auto& buddy : list->friends)
+                            buddy.invite_again_at = invitations.invite_again_at(buddy.steam_id);
+                        published_friends.store(std::move(list));
+                    }
+                    if (!result.error_code.empty())
+                        result.state = "failed";
                 } else if (command.action == ControlAction::host ||
                            command.action == ControlAction::join) {
                     const bool host = command.action == ControlAction::host;
@@ -162,6 +202,10 @@ int main(int argc, char* argv[]) {
                             player.connection_state = steam_tunnel::PlayerConnectionState::kicked;
                 } else if (command.action == ControlAction::shutdown)
                     stop = true;
+            }
+            if (current->lobby_id != next->lobby_id) {
+                published_friends.store({});
+                invitations.begin_lobby(next->lobby_id);
             }
             next->operations.push_back(std::move(result));
             next->generated_at = std::chrono::system_clock::now();

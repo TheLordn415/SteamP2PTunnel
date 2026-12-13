@@ -74,7 +74,7 @@ std::string make_response(const int status, const std::string_view reason,
              << "X-Frame-Options: DENY\r\n"
              << "Referrer-Policy: no-referrer\r\n"
              << "Content-Security-Policy: default-src 'none'; script-src 'self'; "
-                "style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri "
+                "style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; base-uri "
                 "'none'; frame-ancestors 'none'\r\n\r\n"
              << body;
     return response.str();
@@ -177,17 +177,55 @@ std::optional<std::uint64_t> parse_kick_target(const std::string_view target) {
     return steam_id;
 }
 
+constexpr std::string_view friend_avatar_prefix = "/api/friends/avatar/";
+
+// Steam's small avatar has fixed dimensions. A 24-bit BMP keeps encoding local and dependency-free.
+std::string encode_friend_avatar(const FriendAvatar& pixels) {
+    constexpr std::size_t header_size = 54;
+    constexpr std::size_t row_size = friend_avatar_size * 3;
+    static_assert(row_size % 4 == 0);
+    std::string image(header_size + row_size * friend_avatar_size, '\0');
+    const auto write = [&image](const std::size_t offset, const std::uint32_t value,
+                                const std::size_t length) {
+        for (std::size_t index = 0; index < length; ++index)
+            image[offset + index] = static_cast<char>((value >> (index * 8U)) & 0xffU);
+    };
+    image[0] = 'B';
+    image[1] = 'M';
+    write(2, static_cast<std::uint32_t>(image.size()), 4);
+    write(10, header_size, 4);
+    write(14, 40, 4);
+    write(18, friend_avatar_size, 4);
+    write(22, friend_avatar_size, 4);
+    write(26, 1, 2);
+    write(28, 24, 2);
+    write(34, row_size * friend_avatar_size, 4);
+    for (std::size_t y = 0; y < friend_avatar_size; ++y) {
+        const auto row = header_size + (friend_avatar_size - y - 1) * row_size;
+        for (std::size_t x = 0; x < friend_avatar_size; ++x) {
+            const auto rgba = (y * friend_avatar_size + x) * 4;
+            const auto bgr = row + x * 3;
+            image[bgr] = static_cast<char>(pixels[rgba + 2]);
+            image[bgr + 1] = static_cast<char>(pixels[rgba + 1]);
+            image[bgr + 2] = static_cast<char>(pixels[rgba]);
+        }
+    }
+    return image;
+}
+
 class HttpSession final : public std::enable_shared_from_this<HttpSession> {
   public:
     HttpSession(asio::ip::tcp::socket socket, StatusHttpServer::SnapshotProvider provider,
                 StatusHttpServer::KickHandler kick, StatusHttpServer::ControlHandler control,
-                StatusHttpServer::LogProvider logs, std::string token, std::filesystem::path root,
+                StatusHttpServer::LogProvider logs, StatusHttpServer::FriendProvider friends,
+                std::string token, std::filesystem::path root,
                 std::shared_ptr<const std::string> html, std::shared_ptr<const std::string> css,
                 std::shared_ptr<const std::string> js)
         : socket_{std::move(socket)}, timer_{socket_.get_executor()},
           request_buffer_{maximum_request_header_size + maximum_body_size},
           snapshot_provider_{std::move(provider)}, kick_handler_{std::move(kick)},
           control_handler_{std::move(control)}, log_provider_{std::move(logs)},
+          friend_provider_{std::move(friends)},
           token_{std::move(token)}, web_root_{std::move(root)}, index_html_{std::move(html)},
           styles_css_{std::move(css)}, app_js_{std::move(js)} {}
 
@@ -258,7 +296,8 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
             reject(413, "request_too_large");
             return;
         }
-        if (target_ == "/api/logs" || target_.starts_with("/api/logs?")) {
+        if (target_ == "/api/logs" || target_.starts_with("/api/logs?") ||
+            target_ == "/api/friends" || target_.starts_with(friend_avatar_prefix)) {
             const auto origin =
                 "http://127.0.0.1:" + std::to_string(socket_.local_endpoint().port());
             if (token_.empty() || headers_.token != token_ ||
@@ -301,6 +340,10 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
         }
         if (method_ != "GET") {
             reject(405, "method_not_allowed");
+            return;
+        }
+        if (target_ == "/api/friends" || target_.starts_with(friend_avatar_prefix)) {
+            handle_friends();
             return;
         }
         if (target_ == "/api/logs" || target_.starts_with("/api/logs?")) {
@@ -394,6 +437,48 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
         asset("application/json", document.dump());
     }
 
+    void handle_friends() {
+        const auto roster = friend_provider_ ? friend_provider_() : nullptr;
+        const auto status = snapshot_provider_();
+        if (!roster || !status || status->mode != "host" || status->phase != "lobby" ||
+            roster->lobby_id == 0 || roster->lobby_id != status->lobby_id) {
+            reject(404, "friends_unavailable");
+            return;
+        }
+        if (target_ == "/api/friends") {
+            auto friends = nlohmann::json::array();
+            const auto now = InviteClock::now();
+            for (const auto& entry : roster->friends) {
+                const auto cooldown = entry.invite_again_at > now
+                                          ? std::chrono::ceil<std::chrono::milliseconds>(
+                                                entry.invite_again_at - now).count()
+                                          : 0;
+                friends.push_back({
+                    {"steam_id", std::to_string(entry.steam_id)}, {"nickname", entry.nickname},
+                    {"online", entry.online}, {"avatar", static_cast<bool>(entry.avatar)},
+                    {"cooldown_ms", cooldown},
+                });
+            }
+            const nlohmann::json doc{{"lobby_id", std::to_string(roster->lobby_id)},
+                                    {"friends", std::move(friends)}};
+            asset("application/json", doc.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+            return;
+        }
+        const auto id = std::string_view{target_}.substr(friend_avatar_prefix.size());
+        std::uint64_t steam_id{};
+        const auto [end, error] = std::from_chars(id.data(), id.data() + id.size(), steam_id);
+        if (error != std::errc{} || end != id.data() + id.size() || steam_id == 0) {
+            reject(404, "not_found");
+            return;
+        }
+        const auto entry = std::ranges::find(roster->friends, steam_id, &SteamFriend::steam_id);
+        if (entry == roster->friends.end() || !entry->avatar) {
+            reject(404, "not_found");
+            return;
+        }
+        send(make_response(200, "OK", "image/bmp", encode_friend_avatar(*entry->avatar)));
+    }
+
     void handle_post() {
         if (target_ == "/api/commands") {
             std::string body(headers_.content_length, '\0');
@@ -474,6 +559,7 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
     StatusHttpServer::KickHandler kick_handler_;
     StatusHttpServer::ControlHandler control_handler_;
     StatusHttpServer::LogProvider log_provider_;
+    StatusHttpServer::FriendProvider friend_provider_;
     std::string token_;
     std::filesystem::path web_root_;
     std::shared_ptr<const std::string> index_html_, styles_css_, app_js_;
@@ -484,10 +570,12 @@ class HttpSession final : public std::enable_shared_from_this<HttpSession> {
 
 StatusHttpServer::StatusHttpServer(asio::io_context& io_context, std::filesystem::path web_root,
                                    SnapshotProvider snapshot_provider, KickHandler kick_handler,
-                                   ControlHandler control_handler, LogProvider log_provider)
+                                   ControlHandler control_handler, LogProvider log_provider,
+                                   FriendProvider friend_provider)
     : strand_{asio::make_strand(io_context)}, acceptor_{strand_}, web_root_{std::move(web_root)},
       snapshot_provider_{std::move(snapshot_provider)}, kick_handler_{std::move(kick_handler)},
       control_handler_{std::move(control_handler)}, log_provider_{std::move(log_provider)},
+      friend_provider_{std::move(friend_provider)},
       control_token_{encode_session_nonce(generate_session_nonce())} {
     if (web_root_.empty()) {
         throw std::invalid_argument("Status HTTP server requires a web asset directory");
@@ -559,7 +647,8 @@ void StatusHttpServer::accept_next() {
         if (!error) {
             std::make_shared<HttpSession>(
                 std::move(socket), self->snapshot_provider_, self->kick_handler_,
-                self->control_handler_, self->log_provider_, self->control_token_, self->web_root_,
+                self->control_handler_, self->log_provider_, self->friend_provider_,
+                self->control_token_, self->web_root_,
                 self->index_html_, self->styles_css_, self->app_js_)
                 ->start();
         }

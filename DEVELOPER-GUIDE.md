@@ -291,7 +291,9 @@ API доступен на `127.0.0.1`.
 | `GET /api/logs?cursor=…` | Очередная порция активного журнала |
 | `POST /api/commands` | Постановка команды в очередь |
 
-`POST /api/commands` принимает JSON с `action` и уникальным строковым `id`. Передайте `Origin` с адресом интерфейса и `X-Steam-Tunnel-Token` с текущим токеном. Ответ `202` означает, что команда принята в очередь. Окончательный результат доступен в `operations` по тому же `id`. Поддерживаются `host`, `client`, `join`, `apply`, `leave`, `cancel`, `relays`, `retry_steam`, `kick`, `decline_invite`, `shutdown`, `copy_logs` и `save_logs`.
+`POST /api/commands` принимает JSON с `action` и уникальным строковым `id`. Передайте `Origin` с адресом интерфейса и `X-Steam-Tunnel-Token` с текущим токеном. Ответ `202` означает, что команда принята в очередь. Окончательный результат доступен в `operations` по тому же `id`. Поддерживаются `host`, `client`, `join`, `apply`, `leave`, `cancel`, `relays`, `retry_steam`, `kick`, `decline_invite`, `shutdown`, `copy_logs`, `save_logs`, `load_friends` и `invite_friend`.
+
+Команды работы с друзьями принимают строковый `lobby_id`. Для `invite_friend` также нужен строковый `friend_id`. Защищённые `GET /api/friends` и `GET /api/friends/avatar/<SteamID>` читают снимок списка текущего лобби хоста. Повторное приглашение в одно лобби доступно через 60 секунд после успешного вызова Steam и использует общий для всех вкладок таймер.
 
 При изменении настроек передайте `config` и `revision`, взятый из `config_revision` снимка. Передайте `"confirmed": true` при переходе в другую роль или лобби из активного лобби, а также при применении сетевых настроек, требующих перезапуска сессии. Для `join` и `kick` передайте `lobby_id` строкой, чтобы сохранить точность 64-битного ID. После смены HTTP-порта старый адрес до 10 секунд публикует новый адрес в `ui_url`.
 

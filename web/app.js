@@ -194,10 +194,30 @@ const texts = {
     "Відкрити друзів Steam",
   ],
   inviteHint: [
-    "Send invitations from Steam. The client application must already be running.",
-    "Отправляйте приглашения через Steam. Программа у клиента должна быть уже запущена.",
-    "Надсилайте запрошення через Steam. Програма у клієнта має бути вже запущена.",
+    "Friends accept invitations in Steam. Ask them to start the tunnel first.",
+    "Друзья принимают приглашения в Steam. Попросите их сначала запустить туннель.",
+    "Друзі приймають запрошення у Steam. Попросіть їх спочатку запустити тунель.",
   ],
+  friendsTitle: ["Steam friends", "Друзья Steam", "Друзі Steam"],
+  friendsSearch: ["Search by nickname", "Поиск по нику", "Пошук за ніком"],
+  friendsLoading: ["Loading friends…", "Загружаем друзей…", "Завантажуємо друзів…"],
+  friendsEmpty: ["Your Steam friends list is empty.", "Список друзей Steam пуст.", "Список друзів Steam порожній."],
+  friendsNoMatches: ["No matching friends.", "Никого не нашли.", "Нікого не знайдено."],
+  friendsRetry: ["Try again", "Повторить", "Повторити"],
+  friendInvite: ["Invite", "Пригласить", "Запросити"],
+  friendInviting: ["Sending…", "Отправляем…", "Надсилаємо…"],
+  friendSent: ["Sent", "Отправлено", "Надіслано"],
+  friendMember: ["Already in lobby", "Уже в лобби", "Уже в лобі"],
+  friendOnline: ["Online", "В сети", "У мережі"],
+  friendOffline: ["Offline", "Не в сети", "Поза мережею"],
+  friends_unavailable: ["Couldn't load Steam friends.", "Не удалось загрузить друзей Steam.", "Не вдалося завантажити друзів Steam."],
+  friends_lobby_changed: ["This lobby is no longer active.", "Это лобби больше не активно.", "Це лобі більше не активне."],
+  friend_unavailable: ["This user is no longer available in your friends list.", "Этот пользователь больше недоступен в списке друзей.", "Цей користувач більше недоступний у списку друзів."],
+  friend_kicked: ["Removed from this lobby", "Исключён из этого лобби", "Виключено з цього лобі"],
+  friend_in_lobby: ["This friend is already in the lobby.", "Этот друг уже в лобби.", "Цей друг уже в лобі."],
+  friend_invite_cooldown: ["An invitation was recently sent. Try again in a minute.", "Приглашение уже отправлено. Повторите через минуту.", "Запрошення вже надіслано. Спробуйте за хвилину."],
+  friend_invite_failed: ["Steam couldn't send the invitation. Try again.", "Steam не отправил приглашение. Попробуйте ещё раз.", "Steam не надіслав запрошення. Спробуйте ще раз."],
+  friendInviteLabel: ["Invite {name}", "Пригласить {name}", "Запросити {name}"],
   player: ["Player", "Игрок", "Гравець"],
   connection: ["Connection", "Соединение", "З’єднання"],
   quality: ["Quality", "Качество", "Якість"],
@@ -1010,8 +1030,14 @@ function render(snapshot) {
       (p) => !p.host && ["connected", "active"].includes(p.connection_state),
     ),
   );
-  $("invite-hint").hidden = !host;
-  document.querySelector(".steam-link").hidden = !host;
+  const friendsAvailable = host && phase === "lobby" && snapshot.lobby.id !== "0";
+  $("invite-hint").hidden = !friendsAvailable;
+  $("open-steam-friends").hidden = !friendsAvailable;
+  if ($("friends-dialog").open) {
+    if (!friendsAvailable || friendPanel?.lobbyId !== snapshot.lobby.id)
+      $("friends-dialog").close();
+    else renderFriends(friendPanel);
+  }
   document.querySelector('[data-copy="endpoint"]').disabled =
     !host && !snapshot.application.local_port;
   renderPlayers(snapshot);
@@ -1027,6 +1053,7 @@ function render(snapshot) {
     invite !== seenInvite &&
     !snapshot.application.busy &&
     !$("settings-dialog").open &&
+    !$("friends-dialog").open &&
     !$("logs-dialog").open &&
     !$("confirm-dialog").open
   ) {
@@ -1041,6 +1068,215 @@ function render(snapshot) {
       .catch(showError);
   }
 }
+
+let friendPanel;
+const friendHeaders = () => ({ "X-Steam-Tunnel-Token": token });
+
+function renderFriends(panel) {
+  const query = $("friends-search").value.trim().normalize("NFC").toLocaleLowerCase(language);
+  const collator = new Intl.Collator(language, { sensitivity: "base" });
+  const friends = [...panel.friends].sort((a, b) =>
+    Number(b.online) - Number(a.online) ||
+    collator.compare(a.nickname, b.nickname) ||
+    a.steam_id.localeCompare(b.steam_id),
+  );
+  const members = new Map(data.players.map((player) => [player.steam_id, player]));
+  let visible = 0;
+  let position = $("friends-list").firstElementChild;
+  for (const friend of friends) {
+    const id = friend.steam_id;
+    let row = panel.rows.get(id);
+    if (!row) {
+      row = makeFriendRow(panel, id);
+      panel.rows.set(id, row);
+    }
+    if (row.item !== position) $("friends-list").insertBefore(row.item, position);
+    position = row.item.nextElementSibling;
+    row.item.hidden = !friend.nickname.normalize("NFC").toLocaleLowerCase(language).includes(query);
+    if (!row.item.hidden) visible++;
+    row.name.textContent = row.name.title = friend.nickname;
+    row.presence.textContent = t(friend.online ? "friendOnline" : "friendOffline");
+    row.presence.classList.toggle("online", friend.online);
+    row.initial.textContent = [...friend.nickname][0]?.toLocaleUpperCase(language) || "?";
+    const player = members.get(id);
+    const state = player?.connection_state === "kicked" ? "friend_kicked"
+      : player?.lobby_member ? "friendMember"
+      : panel.pending.has(id) ? "friendInviting"
+      : Math.max(panel.cooldowns.get(id) || 0, panel.sent.get(id) || 0) > performance.now()
+        ? "friendSent" : "friendInvite";
+    row.button.disabled = state !== "friendInvite" || panel.loading || !connectedUI;
+    row.button.textContent = t(state);
+    row.button.setAttribute("aria-label", state === "friendInvite"
+      ? t("friendInviteLabel", { name: friend.nickname }) : t(state));
+    const error = panel.errors.get(id);
+    row.error.hidden = !error;
+    row.error.textContent = error ? t(error) : "";
+    if (friend.avatar && !row.item.hidden && !row.avatarSrc && !row.fetching &&
+        panel.avatarRequests < 6 && (!row.retryAvatarAt || performance.now() >= row.retryAvatarAt)) {
+      void loadFriendAvatar(panel, id, row);
+    }
+  }
+  const ids = new Set(friends.map((friend) => friend.steam_id));
+  for (const [id, row] of panel.rows) {
+    if (ids.has(id)) continue;
+    if (row.avatarSrc) URL.revokeObjectURL(row.avatarSrc);
+    row.item.remove();
+    panel.rows.delete(id);
+  }
+  const message = panel.error || (panel.loading ? "friendsLoading"
+    : friends.length === 0 ? "friendsEmpty" : visible === 0 ? "friendsNoMatches" : "");
+  const status = $("friends-status");
+  status.hidden = !message;
+  const text = message ? t(message) : "";
+  if (status.textContent !== text) status.textContent = text;
+  $("retry-friends").hidden = !panel.error;
+}
+
+function makeFriendRow(panel, id) {
+  const item = document.createElement("li");
+  item.className = "friend-row";
+  const avatar = document.createElement("span");
+  avatar.className = "friend-avatar";
+  avatar.setAttribute("aria-hidden", "true");
+  const initial = document.createElement("span");
+  const image = document.createElement("img");
+  image.alt = "";
+  image.width = image.height = 32;
+  image.hidden = true;
+  avatar.append(initial, image);
+  const identity = document.createElement("span");
+  identity.className = "friend-identity";
+  const name = document.createElement("span");
+  name.className = "friend-name";
+  const presence = document.createElement("span");
+  presence.className = "friend-presence";
+  identity.append(name, presence);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "invite-primary";
+  button.onclick = () => inviteFriend(panel, id);
+  const error = document.createElement("p");
+  error.className = "friend-error";
+  error.setAttribute("role", "status");
+  item.append(avatar, identity, button, error);
+  return { item, initial, image, name, presence, button, error };
+}
+
+async function loadFriendAvatar(panel, id, row) {
+  row.fetching = true;
+  panel.avatarRequests++;
+  row.retryAvatarAt = performance.now() + 5000;
+  try {
+    const response = await fetch(`/api/friends/avatar/${encodeURIComponent(id)}`, {
+      headers: friendHeaders(), cache: "no-store", signal: panel.controller.signal,
+    });
+    if (!response.ok) return;
+    const avatar = await response.blob();
+    if (panel !== friendPanel || panel.rows.get(id) !== row) return;
+    row.avatarSrc = URL.createObjectURL(avatar);
+    row.image.src = row.avatarSrc;
+    row.image.hidden = false;
+  } catch {
+    // The initial remains visible when an image is unavailable.
+  } finally {
+    row.fetching = false;
+    panel.avatarRequests--;
+    if (panel === friendPanel && row.avatarSrc) renderFriends(panel);
+  }
+}
+
+async function refreshFriends(panel) {
+  if (panel !== friendPanel || panel.loading || panel.refreshing || document.hidden) return;
+  panel.refreshing = true;
+  try {
+    const roster = await fetchJSON("/api/friends", {
+      headers: friendHeaders(), signal: AbortSignal.any([panel.controller.signal, AbortSignal.timeout(6000)]),
+    });
+    if (panel !== friendPanel || roster.lobby_id !== panel.lobbyId) return;
+    const now = performance.now();
+    panel.friends = roster.friends;
+    for (const friend of roster.friends) {
+      panel.cooldowns.set(friend.steam_id, now + friend.cooldown_ms);
+      if (friend.cooldown_ms > 0) panel.sent.delete(friend.steam_id);
+    }
+    panel.error = "";
+  } catch (error) {
+    if (panel === friendPanel) panel.error = error.code || "friends_unavailable";
+  } finally {
+    panel.refreshing = false;
+    if (panel === friendPanel) renderFriends(panel);
+  }
+}
+
+async function loadFriends(panel) {
+  panel.loading = true;
+  panel.error = "";
+  renderFriends(panel);
+  try {
+    await command("load_friends", { lobby_id: panel.lobbyId }, 12000);
+  } catch (error) {
+    if (panel === friendPanel) panel.error = error.code || "friends_unavailable";
+  } finally {
+    panel.loading = false;
+  }
+  if (panel !== friendPanel) return;
+  if (panel.error) renderFriends(panel);
+  else await refreshFriends(panel);
+}
+
+async function inviteFriend(panel, id) {
+  if (panel !== friendPanel || panel.pending.has(id)) return;
+  panel.pending.add(id);
+  panel.errors.delete(id);
+  renderFriends(panel);
+  try {
+    await command("invite_friend", { lobby_id: panel.lobbyId, friend_id: id }, 12000);
+    panel.sent.set(id, performance.now() + 60000);
+  } catch (error) {
+    if (error.code !== "friend_invite_cooldown")
+      panel.errors.set(id, error.code || "friend_invite_failed");
+  } finally {
+    panel.pending.delete(id);
+    if (panel === friendPanel) {
+      renderFriends(panel);
+      await refreshFriends(panel);
+    }
+  }
+}
+
+$("open-steam-friends").onclick = () => {
+  const panel = {
+    lobbyId: data.lobby.id, friends: [], rows: new Map(), pending: new Set(),
+    cooldowns: new Map(), sent: new Map(), errors: new Map(),
+    controller: new AbortController(), avatarRequests: 0,
+  };
+  friendPanel = panel;
+  $("friends-search").value = "";
+  $("friends-dialog").showModal();
+  $("friends-search").focus();
+  void loadFriends(panel);
+  panel.timer = setInterval(() => {
+    if (!panel.error) void refreshFriends(panel);
+  }, 1000);
+};
+$("close-friends").onclick = () => $("friends-dialog").close();
+$("retry-friends").onclick = () => {
+  if (friendPanel) void loadFriends(friendPanel);
+};
+$("friends-search").oninput = () => {
+  if (friendPanel) renderFriends(friendPanel);
+};
+$("friends-dialog").addEventListener("close", () => {
+  if (!friendPanel || $("friends-dialog").open) return;
+  clearInterval(friendPanel.timer);
+  friendPanel.controller.abort();
+  for (const row of friendPanel.rows.values())
+    if (row.avatarSrc) URL.revokeObjectURL(row.avatarSrc);
+  friendPanel = undefined;
+  $("friends-list").replaceChildren();
+  if (!$("open-steam-friends").hidden) $("open-steam-friends").focus();
+  else document.querySelector("[data-view]:not([hidden]) h1")?.focus();
+});
 
 function populateSetup() {
   if (!data) return;

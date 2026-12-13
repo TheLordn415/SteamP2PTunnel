@@ -87,6 +87,60 @@ std::string request(const std::uint16_t port, const std::string& target,
 
 } // namespace
 
+TEST_CASE("Steam friends and avatars are scoped to the active host lobby and protected") {
+    using namespace steam_tunnel;
+    using Json = nlohmann::json;
+    asio::io_context io;
+    TemporaryWebRoot root;
+    auto host = std::make_shared<StatusSnapshot>();
+    host->mode = "host";
+    host->phase = "lobby";
+    host->lobby_id = 13;
+    std::atomic<std::shared_ptr<const StatusSnapshot>> status{host};
+    auto pixels = std::make_shared<FriendAvatar>();
+    (*pixels)[0] = 255;
+    auto roster = std::make_shared<FriendListSnapshot>();
+    roster->lobby_id = 13;
+    roster->friends = {{.steam_id = 76561198000000003ULL, .nickname = "<b>Друг</b>", .online = true,
+                       .avatar = pixels}};
+    auto server = std::make_shared<StatusHttpServer>(
+        io, root.path(), [&] { return status.load(); }, StatusHttpServer::KickHandler{},
+        StatusHttpServer::ControlHandler{}, StatusHttpServer::LogProvider{}, [roster] { return roster; });
+    const auto port = server->start(0);
+    std::jthread thread{[&] { io.run(); }};
+    struct Cleanup {
+        asio::io_context& io;
+        ~Cleanup() { io.stop(); }
+    } cleanup{io};
+    const auto body = [](const std::string& response) { return response.substr(response.find("\r\n\r\n") + 4); };
+    const auto token = Json::parse(body(request(port, "/api/bootstrap"))).at("control_token").get<std::string>();
+    const auto auth = "X-Steam-Tunnel-Token: " + token + "\r\n";
+    const std::string avatar = "/api/friends/avatar/76561198000000003";
+    CHECK(request(port, "/api/friends").starts_with("HTTP/1.1 403"));
+    CHECK(request(port, avatar).starts_with("HTTP/1.1 403"));
+    CHECK(request(port, avatar, "GET", auth + "Origin: https://unrelated.example\r\n")
+              .starts_with("HTTP/1.1 403"));
+    CHECK(request(port, "/api/friends", "GET", auth + "Host: unrelated.example\r\n")
+              .starts_with("HTTP/1.1 403"));
+    const auto doc = Json::parse(body(request(port, "/api/friends", "GET", auth)));
+    CHECK(doc["lobby_id"] == "13");
+    CHECK(doc["friends"][0]["nickname"] == "<b>Друг</b>");
+    CHECK(doc["friends"][0]["steam_id"] == "76561198000000003");
+    CHECK_FALSE(Json::parse(body(request(port, "/api/status"))).contains("friends"));
+    const auto image = request(port, avatar, "GET", auth);
+    CHECK(image.find("Content-Type: image/bmp\r\n") != std::string::npos);
+    const auto bitmap = body(image);
+    REQUIRE(bitmap.size() == 54 + 32 * 32 * 3);
+    CHECK(bitmap.starts_with("BM"));
+    CHECK(static_cast<unsigned char>(bitmap[54 + 31 * 96 + 2]) == 255);
+    CHECK(request(port, "/api/friends/avatar/13", "GET", auth).starts_with("HTTP/1.1 404"));
+    auto changed = std::make_shared<StatusSnapshot>(*host);
+    changed->lobby_id = 14;
+    status.store(changed);
+    CHECK(request(port, "/api/friends", "GET", auth).starts_with("HTTP/1.1 404"));
+    CHECK(request(port, avatar, "GET", auth).starts_with("HTTP/1.1 404"));
+}
+
 TEST_CASE(
     "Live logs require authentication and only expose the active file in bounded increments") {
     asio::io_context io;

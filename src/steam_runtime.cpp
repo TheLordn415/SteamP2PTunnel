@@ -104,6 +104,45 @@ std::string SteamRuntime::user_label(const std::uint64_t steam_id) const {
     return std::to_string(steam_id) + " (" + persona_name(steam_id) + ')';
 }
 
+std::vector<SteamFriend> SteamRuntime::friends() const {
+    auto* const friends_api = SteamFriends();
+    const int count = friends_api->GetFriendCount(k_EFriendFlagImmediate);
+    if (count < 0)
+        throw SteamRuntimeError("Steam friend list is unavailable");
+    std::vector<SteamFriend> result;
+    result.reserve(static_cast<std::size_t>(count));
+    for (int index = 0; index < count; ++index) {
+        const auto id = friends_api->GetFriendByIndex(index, k_EFriendFlagImmediate);
+        if (id.IsValid() && id.ConvertToUint64() != current_user_id_) {
+            result.push_back({.steam_id = id.ConvertToUint64(),
+                              .nickname = sanitize_persona_name(friends_api->GetFriendPersonaName(id)),
+                              .online = friends_api->GetFriendPersonaState(id) != k_EPersonaStateOffline});
+        }
+    }
+    return result;
+}
+
+std::shared_ptr<const FriendAvatar> SteamRuntime::friend_avatar(const std::uint64_t steam_id) const {
+    const int image = SteamFriends()->GetSmallFriendAvatar(CSteamID{steam_id});
+    uint32 width{}, height{};
+    auto* const utils = SteamUtils();
+    if (image <= 0 || !utils->GetImageSize(image, &width, &height) || width != friend_avatar_size ||
+        height != friend_avatar_size)
+        return {};
+    auto pixels = std::make_shared<FriendAvatar>();
+    if (!utils->GetImageRGBA(image, pixels->data(), static_cast<int>(pixels->size())))
+        return {};
+    return pixels;
+}
+
+bool SteamRuntime::is_friend(const std::uint64_t steam_id) const {
+    const CSteamID id{steam_id};
+    return id.IsValid() && steam_id != current_user_id_ &&
+           SteamFriends()->HasFriend(id, k_EFriendFlagImmediate);
+}
+
+bool SteamRuntime::logged_on() const { return SteamUser()->BLoggedOn(); }
+
 void SteamRuntime::set_lobby_join_handler(LobbyJoinHandler handler) {
     lobby_join_handler_ = std::move(handler);
 }

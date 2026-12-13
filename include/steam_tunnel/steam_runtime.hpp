@@ -1,5 +1,7 @@
 #pragma once
 
+#include "steam_tunnel/lobby_invitations.hpp"
+
 #include <steam/steam_api.h>
 
 #include <cstdint>
@@ -48,6 +50,15 @@ class SteamRuntime final {
 
     /** @brief Returns a sanitized Steam persona name, or "unknown" when unavailable. */
     [[nodiscard]] std::string persona_name(std::uint64_t steam_id) const;
+
+    /** @brief Enumerates regular Steam friends using cached persona data. Main thread only. */
+    [[nodiscard]] std::vector<SteamFriend> friends() const;
+
+    /** @brief Reads the cached 32 px RGBA avatar for a regular friend. Main thread only. */
+    [[nodiscard]] std::shared_ptr<const FriendAvatar> friend_avatar(std::uint64_t steam_id) const;
+
+    [[nodiscard]] bool is_friend(std::uint64_t steam_id) const;
+    [[nodiscard]] bool logged_on() const;
 
     /** @brief Formats a Steam user as "SteamID (persona name)" for diagnostics. */
     [[nodiscard]] std::string user_label(std::uint64_t steam_id) const;

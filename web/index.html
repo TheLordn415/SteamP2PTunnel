@@ -325,13 +325,11 @@
         <div class="players-heading">
           <h2 id="players-heading" data-i18n="players">Players</h2>
           <span id="player-count" class="muted"></span
-          ><a class="steam-link" href="steam://friends" data-i18n="openSteam"
-            >Open Steam friends</a
-          >
+          ><button type="button" id="open-steam-friends" class="invite-primary"
+            aria-haspopup="dialog" data-i18n="openSteam" hidden>Open Steam friends</button>
         </div>
         <p id="invite-hint" class="field-hint" data-i18n="inviteHint">
-          Send invitations from the Steam friends list. The client application
-          must already be running.
+          Friends accept invitations in Steam. Ask them to start the tunnel first.
         </p>
         <div
           class="table-scroll"
@@ -378,6 +376,22 @@
     <p id="setup-announcement" class="visually-hidden" role="status"></p>
     <p id="copy-announcement" class="visually-hidden" role="status"></p>
     <div id="toast" class="toast" role="status" hidden></div>
+
+    <dialog id="friends-dialog" aria-labelledby="friends-title">
+      <div class="friends-layout">
+        <div class="dialog-heading">
+          <h2 id="friends-title" data-i18n="friendsTitle">Steam friends</h2>
+          <button type="button" id="close-friends" class="secondary close-button" data-i18n="close">Close</button>
+        </div>
+        <label class="field" for="friends-search">
+          <span data-i18n="friendsSearch">Search by nickname</span>
+          <input type="search" id="friends-search" autocomplete="off" autofocus />
+        </label>
+        <p id="friends-status" class="friends-status muted" role="status" hidden></p>
+        <button type="button" id="retry-friends" class="secondary" data-i18n="friendsRetry" hidden>Try again</button>
+        <ul id="friends-list" aria-labelledby="friends-title"></ul>
+      </div>
+    </dialog>
 
     <dialog id="settings-dialog" aria-labelledby="settings-title">
       <form id="settings-form" novalidate>

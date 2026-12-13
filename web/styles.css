@@ -614,9 +614,30 @@ button:active:not(:disabled, [aria-disabled="true"]) {
 .players-heading .muted {
   font-size: 13px;
 }
-.steam-link {
-  font-size: 13px;
+.players-heading .invite-primary {
   margin-left: auto;
+}
+.invite-primary {
+  min-height: 36px;
+  padding: 7px 13px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--green);
+  color: #192618;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.invite-primary:disabled {
+  opacity: 1;
+  background: var(--raised);
+  color: var(--muted);
+  border-color: var(--line);
+}
+@media (hover: hover) {
+  .invite-primary:not(:disabled):hover {
+    background: #b6df90;
+  }
 }
 .table-scroll {
   width: 100%;
@@ -744,6 +765,85 @@ dialog {
 }
 dialog::backdrop {
   background: #080e16b8;
+}
+#friends-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+}
+.friends-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: clamp(16px, 4vw, 24px);
+  height: min(590px, calc(100dvh - 36px));
+}
+.friends-layout .dialog-heading {
+  margin: 0;
+  padding: 0;
+}
+.friends-layout .field {
+  margin: 0;
+}
+.friends-layout .friends-status {
+  font-size: 13px;
+}
+#retry-friends {
+  align-self: flex-start;
+}
+#friends-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  list-style: none;
+  margin: 0 -5px;
+  padding: 0 5px;
+}
+.friend-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.friend-avatar {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--muted);
+  font-weight: 600;
+}
+.friend-avatar img {
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+}
+.friend-identity {
+  display: grid;
+  min-width: 0;
+}
+.friend-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.friend-presence,
+.friend-error {
+  font-size: 12px;
+  color: var(--muted);
+}
+.friend-presence.online {
+  color: var(--green);
+}
+.friend-error {
+  grid-column: 2 / -1;
+  color: var(--red);
 }
 #logs-dialog {
   width: 1100px;
@@ -1055,10 +1155,7 @@ dialog::backdrop {
   .settings-grid {
     gap: 20px 16px;
   }
-  .steam-link {
-    max-width: 140px;
-    text-align: right;
-  }
+  .players-heading { flex-wrap: wrap; }
   .notice {
     align-items: flex-start;
     flex-direction: column;
