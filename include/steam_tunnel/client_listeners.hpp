@@ -52,7 +52,8 @@ class ClientListeners final {
                                       DropHandler udp_drop_handler = {});
 
     void stop() noexcept;
-    [[nodiscard]] SendOutcome try_send_udp(std::span<const std::byte> datagram);
+    [[nodiscard]] std::optional<UdpDropReason>
+    try_send_udp(std::span<const std::byte> datagram, UdpForwarder::WriteTimingHandler timing = {});
     [[nodiscard]] std::uint16_t port() const noexcept;
     [[nodiscard]] bool tcp_running() const noexcept;
     [[nodiscard]] bool udp_running() const noexcept;
@@ -60,7 +61,7 @@ class ClientListeners final {
   private:
     asio::io_context& io_context_;
     std::shared_ptr<TcpServer> tcp_server_;
-    std::shared_ptr<UdpForwarder> udp_forwarder_;
+    std::atomic<std::shared_ptr<UdpForwarder>> udp_forwarder_;
     std::atomic_uint16_t selected_port_{};
 };
 

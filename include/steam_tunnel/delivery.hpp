@@ -20,6 +20,19 @@ enum class SendOutcome : std::uint8_t {
     dropped,
 };
 
+/** @brief Where a UDP datagram was discarded on this peer. */
+enum class UdpDropReason : std::uint8_t {
+    not_ready,
+    invalid_size,
+    steam_queue_limit,
+    steam_rejected,
+    local_unavailable,
+    local_queue_full,
+    local_socket_error,
+    local_foreign_endpoint,
+    count,
+};
+
 /** @brief Transport send capacity observed at a single point in time. */
 struct SendQueueStatus {
     std::size_t pending_bytes{};

@@ -131,40 +131,33 @@ bool TunnelSession::try_attach_client_socket(asio::ip::tcp::socket socket) {
 }
 
 void TunnelSession::receive_local_udp_datagram(const std::span<const std::byte> datagram) {
-    if (!supports_udp(options_.connection_type) ||
-        datagram.size() > TunnelProtocol::max_udp_datagram_payload_size) {
-        udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+    if (!supports_udp(options_.connection_type)) {
+        record_udp_drop(UdpDropReason::not_ready);
         return;
     }
+    if (datagram.size() > TunnelProtocol::max_udp_datagram_payload_size) {
+        record_udp_drop(UdpDropReason::invalid_size);
+        return;
+    }
+    const auto epoch = latency_epoch_.load(std::memory_order_relaxed);
+    const auto timing = epoch % 2 != 0
+                            ? std::optional{BatchTiming{std::chrono::steady_clock::now(), epoch}}
+                            : std::nullopt;
     std::vector<std::byte> owned{datagram.begin(), datagram.end()};
     const std::shared_ptr<TunnelSession> self = shared_from_this();
-    asio::post(strand_, [self, datagram = std::move(owned)]() mutable {
-        if (self->state_ == SessionState::stopped || !self->peer_ready_) {
-            self->udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
-            return;
-        }
-        const std::size_t size = datagram.size();
-        if (self->send_frame(
-                Frame{
-                    .type = FrameType::udp_datagram,
-                    .channel_id = TunnelProtocol::udp_channel_id,
-                    .payload = std::move(datagram),
-                },
-                DeliveryMode::unreliable_no_delay)) {
-            self->udp_to_steam_datagrams_.fetch_add(1U, std::memory_order_relaxed);
-            self->udp_to_steam_bytes_.fetch_add(size, std::memory_order_relaxed);
-            self->udp_active_ = true;
-            self->udp_error_ = false;
-            self->update_observable_state("UDP datagram forwarded to Steam",
-                                          SessionEventKind::udp_to_steam);
-        } else if (self->state_ != SessionState::stopped) {
-            self->udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
-        }
+    asio::post(strand_, [self, datagram = std::move(owned), timing]() mutable {
+        self->send_udp_datagram(std::move(datagram), timing);
     });
 }
 
-void TunnelSession::record_local_udp_drop() noexcept {
+void TunnelSession::record_udp_drop(const UdpDropReason reason) {
     udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+    const auto epoch = latency_epoch_.load(std::memory_order_relaxed);
+    if (epoch % 2 == 0)
+        return;
+    std::scoped_lock lock{latency_mutex_};
+    if (epoch == latency_epoch_.load(std::memory_order_relaxed))
+        ++udp_latency_samples_.drops[static_cast<std::size_t>(reason)];
 }
 
 void TunnelSession::receive_wire_message(const std::span<const std::byte> wire_message,
@@ -174,7 +167,7 @@ void TunnelSession::receive_wire_message(const std::span<const std::byte> wire_m
 
 void TunnelSession::receive_owned_wire_message(std::vector<std::byte> wire_message,
                                                const std::optional<TransportReceiveTiming> timing) {
-    const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+    const auto epoch = latency_epoch_.load(std::memory_order_relaxed);
     const auto incoming =
         timing && epoch % 2 != 0
             ? std::optional{IncomingTiming{*timing, epoch, std::chrono::steady_clock::now()}}
@@ -185,18 +178,24 @@ void TunnelSession::receive_owned_wire_message(std::vector<std::byte> wire_messa
     });
 }
 
-void TunnelSession::set_tcp_latency_diagnostics(const bool enabled) {
-    std::scoped_lock lock{tcp_latency_mutex_};
-    const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+void TunnelSession::set_latency_diagnostics(const bool enabled) {
+    std::scoped_lock lock{latency_mutex_};
+    const auto epoch = latency_epoch_.load(std::memory_order_relaxed);
     if ((epoch % 2 != 0) != enabled) {
         tcp_latency_samples_ = {};
-        tcp_latency_epoch_.store(epoch + 1, std::memory_order_relaxed);
+        udp_latency_samples_ = {};
+        latency_epoch_.store(epoch + 1, std::memory_order_relaxed);
     }
 }
 
 TcpLatencySamples TunnelSession::take_tcp_latency_samples() {
-    std::scoped_lock lock{tcp_latency_mutex_};
+    std::scoped_lock lock{latency_mutex_};
     return std::exchange(tcp_latency_samples_, {});
+}
+
+UdpLatencySamples TunnelSession::take_udp_latency_samples() {
+    std::scoped_lock lock{latency_mutex_};
+    return std::exchange(udp_latency_samples_, {});
 }
 
 void TunnelSession::transport_disconnected(std::string reason) {
@@ -296,7 +295,7 @@ void TunnelSession::handle_frame(Frame frame, const std::optional<IncomingTiming
         handle_error(frame);
         break;
     case FrameType::udp_datagram:
-        handle_udp_datagram(std::move(frame));
+        handle_udp_datagram(std::move(frame), timing);
         break;
     default:
         protocol_violation("Unsupported frame type");
@@ -420,20 +419,53 @@ void TunnelSession::handle_tcp_close(const Frame& frame) {
                  false);
 }
 
-void TunnelSession::handle_udp_datagram(Frame frame) {
+void TunnelSession::handle_udp_datagram(Frame frame, const std::optional<IncomingTiming>& timing) {
     if (!peer_ready_ || !supports_udp(options_.connection_type) ||
         frame.channel_id != TunnelProtocol::udp_channel_id) {
         protocol_violation("UDP datagram references an unavailable channel");
         return;
     }
-    SendOutcome outcome = SendOutcome::dropped;
-    if (options_.role == SessionRole::host && host_udp_forwarder_) {
-        outcome = host_udp_forwarder_->try_send(frame.payload);
-    } else if (options_.role == SessionRole::client && udp_delivery_handler_) {
-        outcome = udp_delivery_handler_(frame.payload);
+    UdpForwarder::WriteTimingHandler write_timing;
+    if (timing) {
+        const auto queued_at = std::chrono::steady_clock::now();
+        const auto weak = weak_from_this();
+        write_timing = [weak, timing = *timing, queued_at](auto started, auto finished,
+                                                           std::size_t outstanding) {
+            if (const auto self = weak.lock())
+                self->record_udp_write(timing, queued_at, started, finished, outstanding);
+        };
+        std::scoped_lock lock{latency_mutex_};
+        if (timing->epoch == latency_epoch_.load(std::memory_order_relaxed)) {
+            using std::chrono::duration_cast;
+            using std::chrono::microseconds;
+            auto& samples = udp_latency_samples_;
+            ++samples.rx_datagrams;
+            samples.rx_bytes += frame.payload.size();
+            samples.poll_to_dispatch.add(
+                duration_cast<microseconds>(timing->dispatched_at - timing->transport.polled_at));
+            samples.dispatch_to_forwarder.add(
+                duration_cast<microseconds>(queued_at - timing->dispatched_at));
+            if (const auto wait = timing->transport.steam_receive_wait) {
+                if (samples.steam_receive_wait.count == 0 ||
+                    *wait > samples.steam_receive_wait.peak) {
+                    samples.receive_peak_poll = timing->transport.poll;
+                    samples.receive_peak_at = timing->transport.polled_at;
+                }
+                samples.steam_receive_wait.add(*wait);
+                samples.steam_receive_over_20ms += *wait > std::chrono::milliseconds{20};
+                samples.steam_receive_over_50ms += *wait > std::chrono::milliseconds{50};
+                samples.steam_receive_over_100ms += *wait > std::chrono::milliseconds{100};
+            }
+        }
     }
-    if (outcome == SendOutcome::dropped) {
-        udp_dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+    std::optional<UdpDropReason> drop = UdpDropReason::local_unavailable;
+    if (options_.role == SessionRole::host && host_udp_forwarder_) {
+        drop = host_udp_forwarder_->try_send(frame.payload, std::move(write_timing));
+    } else if (options_.role == SessionRole::client && udp_delivery_handler_) {
+        drop = udp_delivery_handler_(frame.payload, std::move(write_timing));
+    }
+    if (drop) {
+        record_udp_drop(*drop);
         return;
     }
     steam_to_udp_datagrams_.fetch_add(1U, std::memory_order_relaxed);
@@ -441,6 +473,25 @@ void TunnelSession::handle_udp_datagram(Frame frame) {
     udp_active_ = true;
     udp_error_ = false;
     update_observable_state("UDP datagram forwarded locally", SessionEventKind::udp_to_local);
+}
+
+void TunnelSession::record_udp_write(const IncomingTiming& timing,
+                                     const std::chrono::steady_clock::time_point queued_at,
+                                     const std::chrono::steady_clock::time_point started,
+                                     const std::chrono::steady_clock::time_point finished,
+                                     const std::size_t outstanding) {
+    std::scoped_lock lock{latency_mutex_};
+    if (timing.epoch != latency_epoch_.load(std::memory_order_relaxed))
+        return;
+    using std::chrono::duration_cast;
+    using std::chrono::microseconds;
+    udp_latency_samples_.write_queue_wait.add(duration_cast<microseconds>(started - queued_at));
+    udp_latency_samples_.socket_write.add(duration_cast<microseconds>(finished - started));
+    udp_latency_samples_.write_queue_depth_peak =
+        std::max(udp_latency_samples_.write_queue_depth_peak, outstanding);
+    if (const auto wait = timing.transport.steam_receive_wait)
+        udp_latency_samples_.steam_to_socket.add(
+            *wait + duration_cast<microseconds>(finished - timing.transport.polled_at));
 }
 
 void TunnelSession::handle_error(const Frame& frame) {
@@ -524,9 +575,9 @@ void TunnelSession::begin_host_udp_prepare() {
                     });
                 }
             },
-            [weak] {
+            [weak](const UdpDropReason reason) {
                 if (const std::shared_ptr<TunnelSession> self = weak.lock()) {
-                    self->record_local_udp_drop();
+                    self->record_udp_drop(reason);
                 }
             });
     } catch (const std::exception&) {
@@ -577,13 +628,13 @@ void TunnelSession::begin_tcp_read() {
     const bool blocked_by_delay = read_paused_ ? wait > tcp_queue_resume : wait >= tcp_queue_pause;
     const bool blocked_by_budget = wire_budget <= reserved;
     const bool should_pause = blocked_by_bytes || blocked_by_delay || blocked_by_budget;
-    if (const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+    if (const auto epoch = latency_epoch_.load(std::memory_order_relaxed);
         epoch % 2 != 0 && (should_pause || read_paused_)) {
         const auto now = std::chrono::steady_clock::now();
         if (!read_pause_timing_ || read_pause_timing_->epoch != epoch)
             read_pause_timing_ = BatchTiming{now, epoch};
-        std::scoped_lock lock{tcp_latency_mutex_};
-        if (epoch == tcp_latency_epoch_.load(std::memory_order_relaxed)) {
+        std::scoped_lock lock{latency_mutex_};
+        if (epoch == latency_epoch_.load(std::memory_order_relaxed)) {
             tcp_latency_samples_.read_pause_starts += should_pause && !read_paused_;
             tcp_latency_samples_.read_delay_checks += blocked_by_delay;
             tcp_latency_samples_.read_byte_checks += blocked_by_bytes;
@@ -614,7 +665,7 @@ void TunnelSession::begin_tcp_read() {
 void TunnelSession::schedule_backpressure_check() {
     backpressure_timer_.expires_after(backpressure_poll_interval);
     const std::shared_ptr<TunnelSession> self = shared_from_this();
-    const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+    const auto epoch = latency_epoch_.load(std::memory_order_relaxed);
     const auto deadline = backpressure_timer_.expiry();
     backpressure_timer_.async_wait(
         asio::bind_executor(strand_, [self, epoch, deadline](const std::error_code& error) {
@@ -651,7 +702,7 @@ void TunnelSession::on_tcp_read(const std::error_code& error, const std::size_t 
 }
 
 void TunnelSession::append_tcp_data(const std::span<const std::byte> data) {
-    const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+    const auto epoch = latency_epoch_.load(std::memory_order_relaxed);
     const auto read_at = epoch % 2 != 0 ? std::optional{std::chrono::steady_clock::now()}
                                        : std::nullopt;
     if (read_at && aggregate_buffer_.empty())
@@ -720,8 +771,8 @@ void TunnelSession::enqueue_tcp_write(std::vector<std::byte> data,
     tcp_write_queue_bytes_ += data.size();
     tcp_write_queue_.push_back(std::make_shared<TcpWrite>(std::move(data), timing, queued_at));
     if (timing) {
-        std::scoped_lock lock{tcp_latency_mutex_};
-        if (timing->epoch == tcp_latency_epoch_.load(std::memory_order_relaxed)) {
+        std::scoped_lock lock{latency_mutex_};
+        if (timing->epoch == latency_epoch_.load(std::memory_order_relaxed)) {
             auto& samples = tcp_latency_samples_;
             using std::chrono::duration_cast;
             using std::chrono::microseconds;
@@ -787,8 +838,8 @@ void TunnelSession::record_tcp_write(const TcpWrite& write,
                                      const std::chrono::steady_clock::time_point started) {
     const auto& timing = *write.timing;
     const auto finished = std::chrono::steady_clock::now();
-    std::scoped_lock lock{tcp_latency_mutex_};
-    if (timing.epoch != tcp_latency_epoch_.load(std::memory_order_relaxed))
+    std::scoped_lock lock{latency_mutex_};
+    if (timing.epoch != latency_epoch_.load(std::memory_order_relaxed))
         return;
     using std::chrono::duration_cast;
     using std::chrono::microseconds;
@@ -809,8 +860,8 @@ void TunnelSession::record_timer_lateness(LatencySamples TcpLatencySamples::* sa
     if (timer.epoch % 2 == 0)
         return;
     const auto elapsed = std::chrono::steady_clock::now() - timer.started;
-    std::scoped_lock lock{tcp_latency_mutex_};
-    if (timer.epoch == tcp_latency_epoch_.load(std::memory_order_relaxed))
+    std::scoped_lock lock{latency_mutex_};
+    if (timer.epoch == latency_epoch_.load(std::memory_order_relaxed))
         (tcp_latency_samples_.*samples)
             .add(std::max(std::chrono::microseconds::zero(),
                           std::chrono::duration_cast<std::chrono::microseconds>(elapsed)));
@@ -866,24 +917,66 @@ void TunnelSession::schedule_health_check() {
     }));
 }
 
-bool TunnelSession::send_frame(const Frame& frame, const DeliveryMode mode) {
+bool TunnelSession::send_frame(const Frame& frame) {
     if (state_ == SessionState::stopped) {
         return false;
     }
     try {
         const std::vector<std::byte> wire = TunnelProtocol::serialize(frame);
-        if (mode == DeliveryMode::unreliable_no_delay) {
-            const auto pending = send_queue_handler_().buffered_bytes();
-            if (wire.size() >
-                options_.queue_limit_bytes - std::min(pending, options_.queue_limit_bytes)) {
-                return false;
-            }
-        }
-        return send_handler_(wire, mode) == SendOutcome::queued;
+        return send_handler_(wire, DeliveryMode::reliable) == SendOutcome::queued;
     } catch (const std::exception& error) {
         terminate(std::string{"Failed to send Steam message: "} + error.what(), true);
         return false;
     }
+}
+
+void TunnelSession::send_udp_datagram(std::vector<std::byte> datagram,
+                                      const std::optional<BatchTiming> timing) {
+    if (state_ == SessionState::stopped || !peer_ready_) {
+        record_udp_drop(UdpDropReason::not_ready);
+        return;
+    }
+    const auto started =
+        timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto size = datagram.size();
+    try {
+        const auto pending = send_queue_handler_().buffered_bytes();
+        if (size + TunnelProtocol::header_size >
+            options_.queue_limit_bytes - std::min(pending, options_.queue_limit_bytes)) {
+            record_udp_drop(UdpDropReason::steam_queue_limit);
+            return;
+        }
+        const auto wire = TunnelProtocol::serialize(Frame{
+            .type = FrameType::udp_datagram,
+            .channel_id = TunnelProtocol::udp_channel_id,
+            .payload = std::move(datagram),
+        });
+        if (send_handler_(wire, DeliveryMode::unreliable_no_delay) == SendOutcome::dropped) {
+            record_udp_drop(UdpDropReason::steam_rejected);
+            return;
+        }
+    } catch (const std::exception& error) {
+        terminate(std::string{"Failed to send Steam message: "} + error.what(), true);
+        return;
+    }
+    if (timing) {
+        const auto finished = std::chrono::steady_clock::now();
+        std::scoped_lock lock{latency_mutex_};
+        if (timing->epoch == latency_epoch_.load(std::memory_order_relaxed)) {
+            using std::chrono::duration_cast;
+            using std::chrono::microseconds;
+            auto& samples = udp_latency_samples_;
+            samples.local_to_steam.add(duration_cast<microseconds>(finished - timing->started));
+            samples.steam_submit.add(duration_cast<microseconds>(finished - started));
+            ++samples.tx_datagrams;
+            samples.tx_bytes += size;
+        }
+    }
+    udp_to_steam_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+    udp_to_steam_bytes_.fetch_add(size, std::memory_order_relaxed);
+    udp_active_ = true;
+    udp_error_ = false;
+    update_observable_state("UDP datagram forwarded to Steam", SessionEventKind::udp_to_steam);
 }
 
 bool TunnelSession::send_data(std::vector<std::byte> payload) {
@@ -914,8 +1007,8 @@ bool TunnelSession::send_data(std::vector<std::byte> payload) {
         const auto finished = std::chrono::steady_clock::now();
         const auto batch_wait = std::chrono::duration_cast<std::chrono::microseconds>(
             finished - batch_timing_->started);
-        std::scoped_lock lock{tcp_latency_mutex_};
-        if (batch_timing_->epoch == tcp_latency_epoch_.load(std::memory_order_relaxed)) {
+        std::scoped_lock lock{latency_mutex_};
+        if (batch_timing_->epoch == latency_epoch_.load(std::memory_order_relaxed)) {
             tcp_latency_samples_.batch_wait.add(batch_wait);
             tcp_latency_samples_.steam_submit.add(
                 std::chrono::duration_cast<std::chrono::microseconds>(finished - started));

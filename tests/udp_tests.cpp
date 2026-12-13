@@ -41,7 +41,7 @@ TEST_CASE("Client UDP endpoint preserves datagram boundaries and sends replies")
                 }) == port);
 
     const std::array<std::byte, 1> premature_reply{std::byte{0xff}};
-    REQUIRE(forwarder->try_send(premature_reply) == steam_tunnel::SendOutcome::dropped);
+    REQUIRE(forwarder->try_send(premature_reply) == steam_tunnel::UdpDropReason::local_unavailable);
 
     asio::ip::udp::socket sender{
         io_context, asio::ip::udp::endpoint{asio::ip::address_v4::loopback(), 0}};
@@ -71,7 +71,7 @@ TEST_CASE("Client UDP endpoint preserves datagram boundaries and sends replies")
     REQUIRE(received.back() == maximum);
 
     const std::array<std::byte, 3> reply{std::byte{7}, std::byte{8}, std::byte{9}};
-    REQUIRE(forwarder->try_send(reply) == steam_tunnel::SendOutcome::queued);
+    REQUIRE_FALSE(forwarder->try_send(reply));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{40});
     std::array<std::byte, 3> reply_buffer{};
@@ -91,9 +91,13 @@ TEST_CASE("Client UDP endpoint rejects another sender until the idle timeout") {
     auto forwarder = std::make_shared<steam_tunnel::UdpForwarder>(io_context);
     std::size_t accepted{};
     std::size_t reported_drops{};
-    REQUIRE(forwarder->start_client("127.0.0.1", port, std::chrono::seconds{1},
-                                    [&](std::span<const std::byte>) { ++accepted; }, {},
-                                    [&] { ++reported_drops; }) == port);
+    REQUIRE(forwarder->start_client(
+                "127.0.0.1", port, std::chrono::seconds{1},
+                [&](std::span<const std::byte>) { ++accepted; }, {},
+                [&](steam_tunnel::UdpDropReason reason) {
+                    REQUIRE(reason == steam_tunnel::UdpDropReason::local_foreign_endpoint);
+                    ++reported_drops;
+                }) == port);
     asio::ip::udp::socket first{
         io_context, asio::ip::udp::endpoint{asio::ip::address_v4::loopback(), 0}};
     asio::ip::udp::socket second{
@@ -147,7 +151,7 @@ TEST_CASE("Connected Host UDP forwarder exchanges a datagram with its target") {
 
     const std::array<std::byte, 5> payload{std::byte{1}, std::byte{3}, std::byte{5}, std::byte{7},
                                            std::byte{9}};
-    REQUIRE(forwarder->try_send(payload) == steam_tunnel::SendOutcome::queued);
+    REQUIRE_FALSE(forwarder->try_send(payload));
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{80});
     REQUIRE(response == std::vector<std::byte>{payload.begin(), payload.end()});
@@ -155,6 +159,61 @@ TEST_CASE("Connected Host UDP forwarder exchanges a datagram with its target") {
     forwarder->stop();
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{10});
+}
+
+TEST_CASE("UDP forwards a short burst before rejecting packets beyond its local capacity") {
+    using namespace std::chrono_literals;
+    asio::io_context io;
+    asio::ip::udp::socket target{io, loopback_endpoint(0)};
+    auto forwarder = std::make_shared<steam_tunnel::UdpForwarder>(io);
+    bool ready{};
+    forwarder->start_host(
+        "127.0.0.1", target.local_endpoint().port(), [](std::span<const std::byte>) {},
+        [&](const std::error_code& error) { ready = !error; });
+    io.run_for(30ms);
+    REQUIRE(ready);
+
+    std::vector<std::byte> delivered;
+    std::size_t write_timings{};
+    for (unsigned index = 0; index < 8; ++index) {
+        const std::array payload{static_cast<std::byte>(index)};
+        REQUIRE_FALSE(forwarder->try_send(
+            payload, [&, index](auto started, auto finished, std::size_t outstanding) {
+                CHECK(finished >= started);
+                CHECK(outstanding == index + 1U);
+                ++write_timings;
+            }));
+    }
+    const std::array payload{std::byte{42}};
+    CHECK(forwarder->try_send(payload) == steam_tunnel::UdpDropReason::local_queue_full);
+
+    io.restart();
+    io.run_for(30ms);
+    CHECK(forwarder->statistics().sent_datagrams == 8);
+    CHECK(write_timings == 8);
+    CHECK_FALSE(forwarder->try_send(payload));
+    io.restart();
+    io.run_for(30ms);
+    CHECK(forwarder->statistics().sent_datagrams == 9);
+    CHECK(forwarder->statistics().dropped_datagrams == 1);
+    target.non_blocking(true);
+    for (unsigned index = 0; index < 9; ++index) {
+        std::error_code error;
+        std::array<std::byte, 1> received{};
+        asio::ip::udp::endpoint source;
+        CHECK(target.receive_from(asio::buffer(received), source, 0, error) == 1);
+        REQUIRE_FALSE(error);
+        delivered.push_back(received.front());
+    }
+    CHECK(delivered == std::vector<std::byte>{std::byte{0}, std::byte{1}, std::byte{2},
+                                              std::byte{3}, std::byte{4}, std::byte{5},
+                                              std::byte{6}, std::byte{7}, std::byte{42}});
+    REQUIRE_FALSE(forwarder->try_send(payload));
+    forwarder->stop();
+    io.restart();
+    io.run();
+    CHECK(forwarder->statistics().sent_datagrams == 9);
+    CHECK(forwarder->try_send(payload) == steam_tunnel::UdpDropReason::local_unavailable);
 }
 
 TEST_CASE("Host UDP preparation reports an invalid target without becoming active") {

@@ -126,6 +126,29 @@ struct TcpLatencySamples {
     std::size_t bytes_written{};
 };
 
+/** @brief Per-interval UDP delivery timings and peer-local drop reasons. */
+struct UdpLatencySamples {
+    LatencySamples local_to_steam;
+    LatencySamples steam_submit;
+    LatencySamples steam_receive_wait;
+    std::optional<ReceivePollContext> receive_peak_poll;
+    std::chrono::steady_clock::time_point receive_peak_at{};
+    LatencySamples poll_to_dispatch;
+    LatencySamples dispatch_to_forwarder;
+    LatencySamples write_queue_wait;
+    LatencySamples socket_write;
+    LatencySamples steam_to_socket;
+    std::array<std::size_t, static_cast<std::size_t>(UdpDropReason::count)> drops{};
+    std::size_t steam_receive_over_20ms{};
+    std::size_t steam_receive_over_50ms{};
+    std::size_t steam_receive_over_100ms{};
+    std::size_t rx_datagrams{};
+    std::size_t tx_datagrams{};
+    std::size_t rx_bytes{};
+    std::size_t tx_bytes{};
+    std::size_t write_queue_depth_peak{};
+};
+
 /** @brief Bridges one Steam P2P peer with its enabled TCP and UDP channels. */
 class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   public:
@@ -134,7 +157,8 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     using CloseTransportHandler = std::function<void(int, std::string)>;
     using StateHandler = std::function<void(SessionState, SessionEventKind, std::string_view)>;
     using ReadyHandler = std::function<void()>;
-    using UdpDeliveryHandler = std::function<SendOutcome(std::span<const std::byte>)>;
+    using UdpDeliveryHandler = std::function<std::optional<UdpDropReason>(
+        std::span<const std::byte>, UdpForwarder::WriteTimingHandler)>;
 
     /**
      * @brief Constructs an inactive session with non-owning transport callbacks.
@@ -158,7 +182,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void receive_local_udp_datagram(std::span<const std::byte> datagram);
 
     /** @brief Accounts for a datagram dropped by an owned local UDP socket. */
-    void record_local_udp_drop() noexcept;
+    void record_udp_drop(UdpDropReason reason);
 
     /** @brief Queues one complete Steam wire message for validation and processing. */
     void receive_wire_message(std::span<const std::byte> wire_message,
@@ -168,10 +192,12 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
                                     std::optional<TransportReceiveTiming> timing);
 
     /** @brief Starts or stops timing the current session without changing the tunnel. */
-    void set_tcp_latency_diagnostics(bool enabled);
+    void set_latency_diagnostics(bool enabled);
 
     /** @brief Takes and clears the local TCP timing samples collected so far. */
     [[nodiscard]] TcpLatencySamples take_tcp_latency_samples();
+    /** @brief Extracts and resets the UDP timing and drop counters for the current interval. */
+    [[nodiscard]] UdpLatencySamples take_udp_latency_samples();
 
     /** @brief Stops the session after its Steam connection disappeared. */
     void transport_disconnected(std::string reason);
@@ -216,7 +242,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void handle_tcp_open_response(const Frame& frame);
     void handle_tcp_data(Frame frame, const std::optional<IncomingTiming>& timing);
     void handle_tcp_close(const Frame& frame);
-    void handle_udp_datagram(Frame frame);
+    void handle_udp_datagram(Frame frame, const std::optional<IncomingTiming>& timing);
     void handle_error(const Frame& frame);
 
     void begin_host_backend_connect(std::uint32_t channel_id);
@@ -236,7 +262,12 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void start_handshake_timeout();
     void start_health_check();
     void schedule_health_check();
-    [[nodiscard]] bool send_frame(const Frame& frame, DeliveryMode mode = DeliveryMode::reliable);
+    [[nodiscard]] bool send_frame(const Frame& frame);
+    void send_udp_datagram(std::vector<std::byte> datagram, std::optional<BatchTiming> timing);
+    void record_udp_write(const IncomingTiming& timing,
+                          std::chrono::steady_clock::time_point queued_at,
+                          std::chrono::steady_clock::time_point started,
+                          std::chrono::steady_clock::time_point finished, std::size_t outstanding);
     [[nodiscard]] bool send_data(std::vector<std::byte> payload);
     void protocol_violation(const std::string& reason);
     void close_stream(std::uint16_t code, const std::string& reason, bool notify_remote);
@@ -272,9 +303,10 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     std::deque<std::shared_ptr<TcpWrite>> tcp_write_queue_;
     std::size_t tcp_write_queue_bytes_{};
     // Odd epochs collect diagnostics. Toggling invalidates samples from in-flight operations.
-    std::atomic_uint64_t tcp_latency_epoch_{};
-    std::mutex tcp_latency_mutex_;
+    std::atomic_uint64_t latency_epoch_{};
+    std::mutex latency_mutex_;
     TcpLatencySamples tcp_latency_samples_;
+    UdpLatencySamples udp_latency_samples_;
     std::uint32_t tcp_channel_id_{};
     std::uint32_t next_tcp_channel_id_{1};
     std::uint64_t next_ping_token_{1};

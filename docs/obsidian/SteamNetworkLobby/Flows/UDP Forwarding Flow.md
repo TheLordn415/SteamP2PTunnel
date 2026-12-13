@@ -40,14 +40,14 @@ sequenceDiagram
 ## Semantics
 
 - payload 0..65,507 bytes; no fragmentation, aggregation or reordering repair;
-- one in-flight local UDP send per UdpForwarder; contention becomes counted drop;
+- one in-flight local UDP write per UdpForwarder and up to eight outstanding datagrams including that write; a new datagram past the limit is counted as a drop;
 - Steam `Ignored`/`LimitExceeded` for unreliable send becomes counted drop;
 - Client first sender owns replies; other endpoints drop until inactivity reaches `idle_timeout_seconds`;
 - UDP state/error is independent of active TCP in BOTH.
 
 ## Runtime socket recovery
 
-Host receive/send failure closes its socket and emits throttled error. A later outgoing datagram is held as the single pending send while DNS/socket preparation retries. This recovery is local to UDP and does not recreate P2P.
+Host receive/send failure closes its socket and emits an error. Pending writes may wait within the UDP queue limit while DNS and socket preparation retry. This recovery is local to UDP.
 
 Source: `UdpForwarder::begin_receive()/try_send()/begin_host_resolve()`, `TunnelSession::receive_local_udp_datagram()/handle_udp_datagram()/begin_host_udp_prepare()`.
 

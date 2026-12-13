@@ -12,6 +12,8 @@
 namespace steam_tunnel {
 namespace {
 
+constexpr std::size_t max_pending_writes = 8U;
+
 std::string socket_error(const std::string& context, const std::error_code& error) {
     return context + " (error " + std::to_string(error.value()) + ": " + error.message() + ')';
 }
@@ -82,18 +84,45 @@ void UdpForwarder::start_host(std::string target_host, const std::uint16_t targe
     begin_host_resolve(true);
 }
 
-SendOutcome UdpForwarder::try_send(const std::span<const std::byte> datagram) {
-    if (datagram.size() > TunnelProtocol::max_udp_datagram_payload_size || stopped_ ||
-        role_ == Role::none ||
-        (role_ == Role::client && (!running_ || !has_client_endpoint_)) ||
-        send_slot_claimed_.exchange(true)) {
+std::optional<UdpDropReason> UdpForwarder::try_send(const std::span<const std::byte> datagram,
+                                                    WriteTimingHandler timing) {
+    if (datagram.size() > TunnelProtocol::max_udp_datagram_payload_size) {
         dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
-        return SendOutcome::dropped;
+        return UdpDropReason::invalid_size;
     }
-    auto owned = std::make_shared<std::vector<std::byte>>(datagram.begin(), datagram.end());
-    const std::shared_ptr<UdpForwarder> self = shared_from_this();
-    asio::post(strand_, [self, owned = std::move(owned)] { self->perform_send(owned); });
-    return SendOutcome::queued;
+    const auto endpoint_generation = client_endpoint_generation_.load();
+    if (stopped_ || role_ == Role::none ||
+        (role_ == Role::client && (!running_ || endpoint_generation == 0))) {
+        dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+        return UdpDropReason::local_unavailable;
+    }
+    auto used = write_slots_used_.load(std::memory_order_relaxed);
+    // Reserve before posting so the executor's own queue also stays bounded.
+    do {
+        if (used >= max_pending_writes) {
+            dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+            return UdpDropReason::local_queue_full;
+        }
+    } while (!write_slots_used_.compare_exchange_weak(used, used + 1U, std::memory_order_relaxed));
+
+    try {
+        auto write =
+            std::make_shared<PendingWrite>(std::vector<std::byte>{datagram.begin(), datagram.end()},
+                                           std::move(timing), used + 1U, endpoint_generation);
+        const auto self = shared_from_this();
+        asio::post(strand_, [self, write = std::move(write)] {
+            if (self->stopped_) {
+                self->write_slots_used_.fetch_sub(1U, std::memory_order_relaxed);
+                return;
+            }
+            self->pending_writes_.push_back(write);
+            self->begin_send();
+        });
+    } catch (...) {
+        write_slots_used_.fetch_sub(1U, std::memory_order_relaxed);
+        throw;
+    }
+    return std::nullopt;
 }
 
 void UdpForwarder::stop() noexcept {
@@ -106,8 +135,7 @@ void UdpForwarder::stop() noexcept {
             self->resolver_.cancel();
             self->socket_.cancel(ignored);
             self->socket_.close(ignored);
-            self->pending_send_.reset();
-            self->release_send_slot();
+            self->discard_pending_writes(std::nullopt);
             self->selected_port_ = 0U;
         }
     });
@@ -133,6 +161,8 @@ void UdpForwarder::begin_receive() {
     }
     const std::shared_ptr<UdpForwarder> self = shared_from_this();
     const auto handler = [self](const std::error_code& error, const std::size_t transferred) {
+        if (self->stopped_)
+            return;
         if (error) {
             if (error != asio::error::operation_aborted) {
                 self->handle_socket_failure("UDP receive failed", error);
@@ -143,13 +173,15 @@ void UdpForwarder::begin_receive() {
         bool accepted = true;
         if (self->role_ == Role::client) {
             const auto now = std::chrono::steady_clock::now();
-            if (!self->has_client_endpoint_ ||
+            if (self->client_endpoint_generation_ == 0 ||
                 now - self->client_last_activity_ >= self->endpoint_idle_timeout_) {
-                self->client_endpoint_ = self->receive_endpoint_;
-                self->has_client_endpoint_ = true;
+                if (self->receive_endpoint_ != self->client_endpoint_) {
+                    self->client_endpoint_ = self->receive_endpoint_;
+                    ++self->client_endpoint_generation_;
+                }
             } else if (self->receive_endpoint_ != self->client_endpoint_) {
                 accepted = false;
-                self->record_async_drop();
+                self->record_async_drop(UdpDropReason::local_foreign_endpoint);
             }
             if (accepted) {
                 self->client_last_activity_ = now;
@@ -187,6 +219,8 @@ void UdpForwarder::begin_host_resolve(const bool initial_attempt) {
             strand_, [self, initial_attempt](const std::error_code& resolve_error,
                                              asio::ip::udp::resolver::results_type results) {
                 self->resolving_ = false;
+                if (self->stopped_)
+                    return;
                 std::error_code error = resolve_error;
                 if (!error && results.empty()) {
                     error = asio::error::host_not_found;
@@ -201,11 +235,7 @@ void UdpForwarder::begin_host_resolve(const bool initial_attempt) {
                 }
                 if (error) {
                     self->running_ = false;
-                    self->pending_send_.reset();
-                    if (!initial_attempt && self->send_slot_claimed_) {
-                        self->record_async_drop();
-                    }
-                    self->release_send_slot();
+                    self->discard_pending_writes(UdpDropReason::local_socket_error);
                     if (initial_attempt && self->ready_handler_) {
                         std::exchange(self->ready_handler_, {})(error);
                     } else if (self->error_handler_) {
@@ -219,50 +249,71 @@ void UdpForwarder::begin_host_resolve(const bool initial_attempt) {
                 if (initial_attempt && self->ready_handler_) {
                     std::exchange(self->ready_handler_, {})(std::error_code{});
                 }
-                if (self->pending_send_) {
-                    std::shared_ptr<std::vector<std::byte>> pending =
-                        std::move(self->pending_send_);
-                    self->perform_send(std::move(pending));
-                }
+                self->begin_send();
             }));
 }
 
-void UdpForwarder::perform_send(std::shared_ptr<std::vector<std::byte>> datagram) {
-    if (stopped_) {
-        release_send_slot();
+void UdpForwarder::begin_send() {
+    if (stopped_ || write_in_progress_ || pending_writes_.empty())
         return;
-    }
     if (role_ == Role::host && !running_) {
-        pending_send_ = std::move(datagram);
         begin_host_resolve(false);
         return;
     }
-    if (!running_ || (role_ == Role::client && !has_client_endpoint_)) {
-        record_async_drop();
-        release_send_slot();
+    if (!running_) {
+        discard_pending_writes(UdpDropReason::local_unavailable);
         return;
     }
 
+    while (role_ == Role::client && !pending_writes_.empty() &&
+           pending_writes_.front()->endpoint_generation != client_endpoint_generation_) {
+        pending_writes_.pop_front();
+        write_slots_used_.fetch_sub(1U, std::memory_order_relaxed);
+        record_async_drop(UdpDropReason::local_unavailable);
+    }
+    if (pending_writes_.empty())
+        return;
+    auto write = std::move(pending_writes_.front());
+    pending_writes_.pop_front();
+    write_in_progress_ = true;
+    const auto started =
+        write->timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const std::shared_ptr<UdpForwarder> self = shared_from_this();
-    const auto completion = [self, datagram](const std::error_code& error,
-                                             const std::size_t transferred) {
-        self->release_send_slot();
-        if (error) {
-            if (error != asio::error::operation_aborted) {
-                self->record_async_drop();
-                self->handle_socket_failure("UDP send failed", error);
-            }
+    const auto completion = [self, write, started](const std::error_code& error,
+                                                   const std::size_t transferred) {
+        self->write_in_progress_ = false;
+        self->write_slots_used_.fetch_sub(1U, std::memory_order_relaxed);
+        if (self->stopped_)
             return;
+        if (error) {
+            self->record_async_drop(UdpDropReason::local_socket_error);
+            if (error != asio::error::operation_aborted) {
+                if (self->running_)
+                    self->handle_socket_failure("UDP send failed", error);
+            }
+        } else {
+            self->sent_datagrams_.fetch_add(1U, std::memory_order_relaxed);
+            self->sent_bytes_.fetch_add(transferred, std::memory_order_relaxed);
+            if (write->timing)
+                write->timing(started, std::chrono::steady_clock::now(), write->outstanding);
         }
-        self->sent_datagrams_.fetch_add(1U, std::memory_order_relaxed);
-        self->sent_bytes_.fetch_add(transferred, std::memory_order_relaxed);
+        self->begin_send();
     };
     if (role_ == Role::client) {
-        socket_.async_send_to(asio::buffer(*datagram), client_endpoint_,
+        socket_.async_send_to(asio::buffer(write->datagram), client_endpoint_,
                               asio::bind_executor(strand_, completion));
     } else {
-        socket_.async_send(asio::buffer(*datagram), asio::bind_executor(strand_, completion));
+        socket_.async_send(asio::buffer(write->datagram), asio::bind_executor(strand_, completion));
     }
+}
+
+void UdpForwarder::discard_pending_writes(const std::optional<UdpDropReason> reason) {
+    const auto count = pending_writes_.size();
+    pending_writes_.clear();
+    write_slots_used_.fetch_sub(count, std::memory_order_relaxed);
+    if (reason)
+        for (std::size_t index = 0; index < count; ++index)
+            record_async_drop(*reason);
 }
 
 void UdpForwarder::handle_socket_failure(const std::string& context,
@@ -273,15 +324,15 @@ void UdpForwarder::handle_socket_failure(const std::string& context,
     if (error_handler_) {
         error_handler_(socket_error(context, error));
     }
+    if (!write_in_progress_ && !pending_writes_.empty())
+        begin_send();
 }
 
-void UdpForwarder::record_async_drop() {
+void UdpForwarder::record_async_drop(const UdpDropReason reason) {
     dropped_datagrams_.fetch_add(1U, std::memory_order_relaxed);
     if (drop_handler_) {
-        drop_handler_();
+        drop_handler_(reason);
     }
 }
-
-void UdpForwarder::release_send_slot() noexcept { send_slot_claimed_ = false; }
 
 } // namespace steam_tunnel

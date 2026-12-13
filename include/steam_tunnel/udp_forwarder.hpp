@@ -12,8 +12,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -42,7 +44,10 @@ class UdpForwarder final : public std::enable_shared_from_this<UdpForwarder> {
     using DatagramHandler = std::function<void(std::span<const std::byte>)>;
     using ReadyHandler = std::function<void(std::error_code)>;
     using ErrorHandler = std::function<void(const std::string&)>;
-    using DropHandler = std::function<void()>;
+    using DropHandler = std::function<void(UdpDropReason)>;
+    using WriteTimingHandler = std::function<void(std::chrono::steady_clock::time_point started,
+                                                  std::chrono::steady_clock::time_point finished,
+                                                  std::size_t outstanding)>;
 
     explicit UdpForwarder(asio::io_context& io_context);
     ~UdpForwarder();
@@ -64,8 +69,9 @@ class UdpForwarder final : public std::enable_shared_from_this<UdpForwarder> {
                     DatagramHandler handler, ReadyHandler ready_handler,
                     ErrorHandler error_handler = {}, DropHandler drop_handler = {});
 
-    /** @brief Attempts one socket send without maintaining an application-level queue. */
-    [[nodiscard]] SendOutcome try_send(std::span<const std::byte> datagram);
+    /** @brief Schedules one UDP write. Returns a drop reason if the write cannot be queued. */
+    [[nodiscard]] std::optional<UdpDropReason> try_send(std::span<const std::byte> datagram,
+                                                        WriteTimingHandler timing = {});
 
     /** @brief Cancels resolver/socket operations and releases the bound port. */
     void stop() noexcept;
@@ -77,12 +83,19 @@ class UdpForwarder final : public std::enable_shared_from_this<UdpForwarder> {
   private:
     enum class Role : std::uint8_t { none, client, host };
 
+    struct PendingWrite {
+        std::vector<std::byte> datagram;
+        WriteTimingHandler timing;
+        std::size_t outstanding{};
+        std::uint64_t endpoint_generation{};
+    };
+
     void begin_receive();
     void begin_host_resolve(bool initial_attempt);
-    void perform_send(std::shared_ptr<std::vector<std::byte>> datagram);
+    void begin_send();
+    void discard_pending_writes(std::optional<UdpDropReason> reason);
     void handle_socket_failure(const std::string& context, const std::error_code& error);
-    void record_async_drop();
-    void release_send_slot() noexcept;
+    void record_async_drop(UdpDropReason reason);
 
     asio::strand<asio::io_context::executor_type> strand_;
     asio::ip::udp::resolver resolver_;
@@ -98,13 +111,14 @@ class UdpForwarder final : public std::enable_shared_from_this<UdpForwarder> {
     asio::ip::udp::endpoint receive_endpoint_;
     asio::ip::udp::endpoint client_endpoint_;
     std::chrono::steady_clock::time_point client_last_activity_{};
-    std::atomic_bool has_client_endpoint_{};
+    std::atomic_uint64_t client_endpoint_generation_{};
     bool resolving_{};
     std::atomic_bool stopped_{};
-    std::shared_ptr<std::vector<std::byte>> pending_send_;
+    std::deque<std::shared_ptr<PendingWrite>> pending_writes_;
+    bool write_in_progress_{};
     std::array<std::byte, TunnelProtocol::max_udp_datagram_payload_size> receive_buffer_{};
     std::atomic_bool running_{};
-    std::atomic_bool send_slot_claimed_{};
+    std::atomic_size_t write_slots_used_{};
     std::atomic_uint16_t selected_port_{};
     std::atomic_uint64_t received_datagrams_{};
     std::atomic_uint64_t received_bytes_{};

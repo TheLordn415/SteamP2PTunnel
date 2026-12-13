@@ -322,14 +322,14 @@ const texts = {
   ],
   log_level: ["Log level", "Уровень логирования", "Рівень журналювання"],
   tcp_latency_diagnostics: [
-    "TCP latency diagnostics",
-    "Диагностика задержек TCP",
-    "Діагностика затримок TCP",
+    "TCP and UDP diagnostics",
+    "Диагностика TCP и UDP",
+    "Діагностика TCP і UDP",
   ],
   tcpDiagnosticsHint: [
-    "Writes timing measurements to Logs while you play, without reconnecting.",
-    "Записывает замеры задержек в журнал во время игры без переподключения.",
-    "Записує вимірювання затримок у журнал під час гри без перепідключення.",
+    "Logs network timings and UDP drops during play. Applies without reconnecting.",
+    "Записывает сетевые задержки и потери UDP. Применяется без переподключения.",
+    "Записує мережеві затримки й втрати UDP. Застосовується без перепідключення.",
   ],
   web_ui_enabled: [
     "Enable browser interface in CLI mode",

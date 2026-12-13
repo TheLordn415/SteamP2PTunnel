@@ -12,7 +12,7 @@ std::uint16_t ClientListeners::start(const ClientListenerOptions& options,
                                      TcpHandler tcp_handler, UdpHandler udp_handler,
                                      ErrorHandler udp_error_handler,
                                      DropHandler udp_drop_handler) {
-    if (tcp_server_ || udp_forwarder_ || selected_port_ != 0U) {
+    if (tcp_server_ || udp_forwarder_.load() || selected_port_ != 0U) {
         throw ClientListenersError("Client listeners are already active");
     }
     if ((supports_tcp(options.connection_type) && !tcp_handler) ||
@@ -54,7 +54,7 @@ std::uint16_t ClientListeners::start(const ClientListenerOptions& options,
         }
 
         tcp_server_ = std::move(tcp);
-        udp_forwarder_ = std::move(udp);
+        udp_forwarder_.store(std::move(udp));
         selected_port_ = static_cast<std::uint16_t>(candidate);
         return selected_port_;
     }
@@ -70,14 +70,16 @@ void ClientListeners::stop() noexcept {
         tcp_server_->stop();
         tcp_server_.reset();
     }
-    if (udp_forwarder_) {
-        udp_forwarder_->stop();
-        udp_forwarder_.reset();
-    }
+    if (const auto udp = udp_forwarder_.exchange({}))
+        udp->stop();
 }
 
-SendOutcome ClientListeners::try_send_udp(const std::span<const std::byte> datagram) {
-    return udp_forwarder_ ? udp_forwarder_->try_send(datagram) : SendOutcome::dropped;
+std::optional<UdpDropReason>
+ClientListeners::try_send_udp(const std::span<const std::byte> datagram,
+                              UdpForwarder::WriteTimingHandler timing) {
+    const auto udp = udp_forwarder_.load();
+    return udp ? udp->try_send(datagram, std::move(timing))
+               : std::optional{UdpDropReason::local_unavailable};
 }
 
 std::uint16_t ClientListeners::port() const noexcept { return selected_port_; }
@@ -87,7 +89,8 @@ bool ClientListeners::tcp_running() const noexcept {
 }
 
 bool ClientListeners::udp_running() const noexcept {
-    return udp_forwarder_ && udp_forwarder_->running();
+    const auto udp = udp_forwarder_.load();
+    return udp && udp->running();
 }
 
 } // namespace steam_tunnel

@@ -135,6 +135,7 @@ TEST_CASE("Client UDP datagrams use unreliable no-delay delivery and preserve dr
     std::vector<std::pair<std::vector<std::byte>, steam_tunnel::DeliveryMode>> sent_messages;
     bool transport_closed = false;
     bool drop_udp = false;
+    steam_tunnel::SendQueueStatus queue;
     const auto session = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, options,
         [&](const std::span<const std::byte> message, const steam_tunnel::DeliveryMode mode) {
@@ -144,10 +145,10 @@ TEST_CASE("Client UDP datagrams use unreliable no-delay delivery and preserve dr
                        ? steam_tunnel::SendOutcome::dropped
                        : steam_tunnel::SendOutcome::queued;
         },
-        [] { return steam_tunnel::SendQueueStatus{}; },
-        [&](int, std::string) { transport_closed = true; });
+        [&] { return queue; }, [&](int, std::string) { transport_closed = true; });
     session->start();
     accept_client_peer(session, io_context);
+    session->set_latency_diagnostics(true);
 
     const std::vector<std::byte> payload{std::byte{0x01}, std::byte{0x02}, std::byte{0x03}};
     session->receive_local_udp_datagram(payload);
@@ -166,6 +167,19 @@ TEST_CASE("Client UDP datagrams use unreliable no-delay delivery and preserve dr
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{20});
     REQUIRE(session->statistics().udp_dropped_datagrams == 1U);
+    queue.pending_bytes = options.queue_limit_bytes;
+    session->receive_local_udp_datagram(payload);
+    io_context.restart();
+    io_context.run_for(std::chrono::milliseconds{20});
+    const auto stats = session->take_udp_latency_samples();
+    CHECK(stats.tx_datagrams == 1);
+    CHECK(stats.tx_bytes == payload.size());
+    CHECK(stats.local_to_steam.count == 1);
+    CHECK(stats.drops[static_cast<std::size_t>(steam_tunnel::UdpDropReason::steam_rejected)] == 1);
+    CHECK(stats.drops[static_cast<std::size_t>(steam_tunnel::UdpDropReason::steam_queue_limit)] ==
+          1);
+    CHECK(sent_messages.size() == 3);
+    CHECK(session->statistics().udp_dropped_datagrams == 2);
     REQUIRE_FALSE(transport_closed);
     REQUIRE(session->state() != steam_tunnel::SessionState::stopped);
 
@@ -475,7 +489,7 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     REQUIRE(statistics.tcp_to_steam_bytes == outbound.size());
     REQUIRE(statistics.steam_to_tcp_bytes == inbound_payload.size());
 
-    session->set_tcp_latency_diagnostics(true);
+    session->set_latency_diagnostics(true);
     asio::write(target_socket, asio::buffer(outbound));
     const auto timing = [] {
         return steam_tunnel::TransportReceiveTiming{std::chrono::steady_clock::now(),
@@ -503,8 +517,8 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     CHECK(session->take_tcp_latency_samples().steam_to_tcp.count == 0);
 
     session->receive_wire_message(inbound_wire, timing());
-    session->set_tcp_latency_diagnostics(false);
-    session->set_tcp_latency_diagnostics(true);
+    session->set_latency_diagnostics(false);
+    session->set_latency_diagnostics(true);
     const auto now = std::chrono::steady_clock::now();
     using namespace std::chrono_literals;
     session->receive_wire_message(
@@ -546,7 +560,7 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     CHECK(restarted.receive_peak_poll->previous_messages == 0);
     CHECK(restarted.receive_peak_poll->longest_stage == "steam_callbacks");
 
-    session->set_tcp_latency_diagnostics(false);
+    session->set_latency_diagnostics(false);
     session->receive_wire_message(inbound_wire, timing());
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{20});
@@ -731,7 +745,7 @@ TEST_CASE("TCP reads follow Steam queue delay and resume without losing ordered 
         [&] { return queue; }, [](int, std::string) {});
     session->start();
     accept_client_peer(session, io);
-    session->set_tcp_latency_diagnostics(true);
+    session->set_latency_diagnostics(true);
     auto [local, peer] = make_socket_pair(io);
     REQUIRE(session->try_attach_client_socket(std::move(local)));
     const auto pump = [&] {
@@ -850,6 +864,7 @@ TEST_CASE("Client and Host sessions bridge a local TCP echo through a test trans
 }
 
 TEST_CASE("Client and Host sessions bridge a UDP echo through unreliable tunnel frames") {
+    using namespace std::chrono_literals;
     asio::io_context io_context;
     asio::ip::udp::socket target{io_context,
                                  asio::ip::udp::endpoint{asio::ip::address_v4::loopback(), 0}};
@@ -875,29 +890,47 @@ TEST_CASE("Client and Host sessions bridge a UDP echo through unreliable tunnel 
     std::vector<std::byte> response;
     std::vector<steam_tunnel::SessionEventKind> host_events;
     std::vector<steam_tunnel::SessionEventKind> client_events;
+    const auto deliver = [](steam_tunnel::TunnelSession& session,
+                            std::span<const std::byte> message, steam_tunnel::DeliveryMode mode) {
+        std::optional<steam_tunnel::TransportReceiveTiming> timing;
+        if (mode == steam_tunnel::DeliveryMode::unreliable_no_delay) {
+            timing = steam_tunnel::TransportReceiveTiming{
+                .polled_at = std::chrono::steady_clock::now(),
+                .steam_receive_wait = 25ms,
+                .poll = steam_tunnel::ReceivePollContext{.gap = 30ms, .messages = 2},
+            };
+        }
+        session.receive_wire_message(message, timing);
+        return steam_tunnel::SendOutcome::queued;
+    };
     host = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, host_options,
-        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
-            client->receive_wire_message(message);
-            return steam_tunnel::SendOutcome::queued;
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode mode) {
+            return deliver(*client, message, mode);
         },
         [] { return steam_tunnel::SendQueueStatus{}; }, [](int, std::string) {},
         [&](steam_tunnel::SessionState, const steam_tunnel::SessionEventKind event_kind,
             std::string_view) { host_events.push_back(event_kind); });
     client = std::make_shared<steam_tunnel::TunnelSession>(
         io_context, client_udp_options,
-        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode) {
-            host->receive_wire_message(message);
-            return steam_tunnel::SendOutcome::queued;
+        [&](const std::span<const std::byte> message, steam_tunnel::DeliveryMode mode) {
+            return deliver(*host, message, mode);
         },
         [] { return steam_tunnel::SendQueueStatus{}; }, [](int, std::string) {},
         [&](steam_tunnel::SessionState, const steam_tunnel::SessionEventKind event_kind,
             std::string_view) { client_events.push_back(event_kind); },
         steam_tunnel::TunnelSession::ReadyHandler{},
-        [&](const std::span<const std::byte> datagram) {
+        [&](const std::span<const std::byte> datagram,
+            steam_tunnel::UdpForwarder::WriteTimingHandler timing) {
             response.assign(datagram.begin(), datagram.end());
-            return steam_tunnel::SendOutcome::queued;
+            if (timing) {
+                const auto now = std::chrono::steady_clock::now();
+                timing(now, now, 1);
+            }
+            return std::nullopt;
         });
+    host->set_latency_diagnostics(true);
+    client->set_latency_diagnostics(true);
     host->start();
     client->start();
     io_context.run_for(std::chrono::milliseconds{80});
@@ -912,10 +945,30 @@ TEST_CASE("Client and Host sessions bridge a UDP echo through unreliable tunnel 
     REQUIRE(client->statistics().steam_to_udp_datagrams == 1U);
     REQUIRE(host->statistics().steam_to_udp_datagrams == 1U);
     REQUIRE(host->statistics().udp_to_steam_datagrams == 1U);
-    REQUIRE(std::ranges::count(host_events, steam_tunnel::SessionEventKind::udp_to_local) == 1);
+    for (const auto& session : {host, client}) {
+        const auto stats = session->take_udp_latency_samples();
+        CHECK(stats.tx_datagrams == 1);
+        CHECK(stats.rx_datagrams == 1);
+        CHECK(stats.rx_bytes == payload.size());
+        CHECK(stats.socket_write.count == 1);
+        CHECK(stats.write_queue_depth_peak == 1);
+        CHECK(stats.steam_to_socket.peak >= 25ms);
+        CHECK(stats.steam_receive_over_20ms == 1);
+        REQUIRE(stats.receive_peak_poll);
+        CHECK(stats.receive_peak_poll->gap == 30ms);
+        CHECK(session->take_tcp_latency_samples().steam_receive_wait.count == 0);
+        CHECK(session->take_udp_latency_samples().rx_datagrams == 0);
+        session->set_latency_diagnostics(false);
+    }
+    client->receive_local_udp_datagram(payload);
+    io_context.restart();
+    io_context.run_for(70ms);
+    CHECK(client->take_udp_latency_samples().tx_datagrams == 0);
+    CHECK(host->take_udp_latency_samples().rx_datagrams == 0);
+    REQUIRE(std::ranges::count(host_events, steam_tunnel::SessionEventKind::udp_to_local) == 2);
     REQUIRE(std::ranges::count(host_events, steam_tunnel::SessionEventKind::udp_to_steam) == 1);
     REQUIRE(std::ranges::count(client_events, steam_tunnel::SessionEventKind::udp_to_local) == 1);
-    REQUIRE(std::ranges::count(client_events, steam_tunnel::SessionEventKind::udp_to_steam) == 1);
+    REQUIRE(std::ranges::count(client_events, steam_tunnel::SessionEventKind::udp_to_steam) == 2);
 
     client->stop();
     host->stop();

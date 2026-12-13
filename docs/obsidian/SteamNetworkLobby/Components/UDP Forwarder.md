@@ -30,7 +30,7 @@ Private strand, resolver/socket, role, callbacks, target or Client endpoint, one
 
 ## Delivery/drop semantics
 
-At most one async send slot is claimed. Oversize/stopped/no endpoint/busy slot returns `dropped`; no application queue is maintained. Successful calls copy the datagram into shared owned storage. Datagram boundaries and empty datagrams are preserved.
+One async write runs at a time. A bounded FIFO holds at most eight pending datagrams including that write. Oversize datagrams, unavailable destinations and full queues return separate drop reasons. Successful calls copy the datagram into owned storage. Datagram boundaries and empty datagrams are preserved.
 
 ## Error handling
 
