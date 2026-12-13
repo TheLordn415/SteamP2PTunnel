@@ -72,7 +72,7 @@ Language and log level changes keep the connection open. When a network change r
 
 Open **Logs** next to **Settings**. Use **Pause** or **Jump to latest** to control the live view. The window shows up to 1 MiB of recent entries. **Copy all** and **Save as…** include the full active log file. Changes to the log level are under **Settings → Advanced**.
 
-To investigate lag, enable **Settings → Advanced → TCP latency diagnostics** on the host and client, reproduce the slowdown, and note the time it happened. Use **Logs → Save as…** on both PCs. The `TCP latency` entries show Steam ping, estimated send queue time, and the time spent forwarding game data inside the tunnel. Turn off the option and click **Apply** when you finish.
+To investigate lag, enable **Settings → Advanced → TCP latency diagnostics** on the host and client, reproduce the slowdown, and note the time it happened. Use **Logs → Save as…** on both PCs. The log captures Steam ping and route, send and receive delays, and the time the app spends reading from Steam and writing to the local socket. Turn off the option and click **Apply** when you finish.
 
 | If you see this | Try this |
 | --- | --- |
@@ -152,7 +152,7 @@ To investigate lag, enable **Settings → Advanced → TCP latency diagnostics**
 
 Откройте **«Журнал»** рядом с **«Настройками»**. Кнопки **«Пауза»** и **«К новым записям»** управляют просмотром. В окне видно до 1 МиБ последних записей. Кнопки **«Скопировать всё»** и **«Сохранить как…»** работают со всем активным файлом журнала. Уровень записи можно изменить в **«Настройки → Дополнительно»**.
 
-Чтобы проверить лаги, включите **«Настройки → Дополнительно → Диагностика задержек TCP»** у хоста и клиента. Воспроизведите лаг и отметьте время, когда он произошёл. На обоих компьютерах используйте **«Журнал → Сохранить как…»**. Строки `TCP latency` покажут пинг Steam, оценку ожидания отправки и время передачи игровых данных внутри туннеля. После проверки выключите опцию и нажмите **«Применить»**.
+Чтобы проверить лаги, включите **«Настройки → Дополнительно → Диагностика задержек TCP»** у хоста и клиента. Воспроизведите лаг и отметьте время, когда он произошёл. На обоих компьютерах используйте **«Журнал → Сохранить как…»**. В журнале будут пинг и маршрут Steam, задержки отправки и приёма, интервалы чтения из Steam и время записи в локальный сокет. После проверки выключите опцию и нажмите **«Применить»**.
 
 | Что произошло | Что проверить |
 | --- | --- |

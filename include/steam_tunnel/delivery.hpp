@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace steam_tunnel {
 
@@ -31,10 +32,22 @@ struct SendQueueStatus {
     }
 };
 
+/** @brief Timing of the SDK poll that returned an inbound message. */
+struct ReceivePollContext {
+    std::optional<std::chrono::microseconds> gap;
+    std::chrono::microseconds call{};
+    std::optional<std::chrono::microseconds> clock_sample;
+    std::size_t messages{};
+    std::optional<std::size_t> previous_messages;
+    std::string_view longest_stage{"none"}; // Application stage names have static storage.
+    std::chrono::microseconds longest_stage_time{};
+};
+
 /** @brief Local timestamps for an inbound Steam message, sampled in diagnostic mode. */
 struct TransportReceiveTiming {
     std::chrono::steady_clock::time_point polled_at;
     std::optional<std::chrono::microseconds> steam_receive_wait;
+    std::optional<ReceivePollContext> poll;
 };
 
 } // namespace steam_tunnel

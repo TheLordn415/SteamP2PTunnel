@@ -75,6 +75,8 @@ struct ConnectionStatistics {
     int send_rate_bytes_per_second{};
     std::optional<std::chrono::microseconds> send_queue_time;
     std::string relay_pop;
+    std::string remote_pop;
+    std::string_view route{"unknown"};
 };
 
 [[nodiscard]] std::string_view
@@ -86,12 +88,21 @@ steam_networking_availability_name(ESteamNetworkingAvailability availability) no
 [[nodiscard]] std::optional<SendOutcome> classify_steam_send_result(DeliveryMode mode,
                                                                     EResult result) noexcept;
 
-/** @brief Owned copy of one reliable SteamNetworkingSockets message. */
+/** @brief Owned copy of one SteamNetworkingSockets message. */
 struct TransportMessage {
     HSteamNetConnection connection{k_HSteamNetConnection_Invalid};
     std::uint64_t remote_steam_id{};
     std::vector<std::byte> data;
     std::optional<TransportReceiveTiming> timing;
+};
+
+/** @brief One poll result and optional timestamps bracketing the Steam API call. */
+struct TransportReceiveBatch {
+    std::vector<TransportMessage> messages;
+    std::size_t sdk_message_count{};
+    std::optional<std::chrono::steady_clock::time_point> started_at;
+    std::optional<std::chrono::steady_clock::time_point> finished_at;
+    std::optional<std::chrono::microseconds> clock_sample;
 };
 
 /** @brief Owns a P2P listener, connections, poll group, and message I/O. */
@@ -123,8 +134,8 @@ class SteamTransport final {
                                    DeliveryMode mode = DeliveryMode::reliable) const;
 
     /** @brief Drains up to max_messages messages from the shared poll group. */
-    [[nodiscard]] std::vector<TransportMessage> receive_messages(std::size_t max_messages = 32,
-                                                                 bool measure_latency = false);
+    [[nodiscard]] TransportReceiveBatch receive_messages(std::size_t max_messages = 32,
+                                                         bool measure_latency = false);
 
     /** @brief Returns Steam send queue occupancy, pacing rate, and estimated wait. */
     [[nodiscard]] SendQueueStatus send_queue_status(HSteamNetConnection connection) const;

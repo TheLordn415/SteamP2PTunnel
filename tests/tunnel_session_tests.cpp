@@ -489,6 +489,14 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     CHECK(measured.batch_wait.count >= 1);
     CHECK(measured.steam_receive_wait.count == 1);
     CHECK(measured.steam_receive_wait.peak == std::chrono::milliseconds{7});
+    CHECK(measured.poll_to_dispatch.count == 1);
+    CHECK(measured.dispatch_to_write_queue.count == 1);
+    CHECK(measured.tcp_write_queue_wait.count == 1);
+    CHECK(measured.write_queue_peak_bytes == inbound_payload.size());
+    CHECK(measured.write_queue_peak_frames == 1);
+    CHECK(measured.bytes_sent == outbound.size());
+    CHECK(measured.bytes_written == inbound_payload.size());
+    CHECK(measured.steam_submit.count == measured.batch_wait.count);
     CHECK(measured.poll_to_tcp_write.count == 1);
     CHECK(measured.tcp_write.count == 1);
     CHECK(measured.steam_to_tcp.peak >= std::chrono::milliseconds{7});
@@ -497,22 +505,53 @@ TEST_CASE("Active client session forwards bytes in both directions") {
     session->receive_wire_message(inbound_wire, timing());
     session->set_tcp_latency_diagnostics(false);
     session->set_tcp_latency_diagnostics(true);
-    session->receive_wire_message(inbound_wire, timing());
-    session->receive_wire_message(inbound_wire, steam_tunnel::TransportReceiveTiming{
-                                                   std::chrono::steady_clock::now(), std::nullopt});
+    const auto now = std::chrono::steady_clock::now();
+    using namespace std::chrono_literals;
+    session->receive_wire_message(
+        inbound_wire,
+        steam_tunnel::TransportReceiveTiming{
+            .polled_at = now - 1ms,
+            .steam_receive_wait = 103ms,
+        .poll = steam_tunnel::ReceivePollContext{.gap = 95ms,
+                                                .call = 1ms,
+                                                .clock_sample = 20us,
+                                                     .messages = 8,
+                                                     .previous_messages = 0,
+                                                     .longest_stage = "steam_callbacks",
+                                                     .longest_stage_time = 83ms},
+        });
+    session->receive_wire_message(
+        inbound_wire,
+        steam_tunnel::TransportReceiveTiming{
+            .polled_at = now,
+            .steam_receive_wait = 10ms,
+            .poll = steam_tunnel::ReceivePollContext{.gap = 11ms, .call = 1ms, .messages = 1},
+        });
+    session->receive_wire_message(inbound_wire,
+                                  steam_tunnel::TransportReceiveTiming{.polled_at = now});
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{30});
     const auto restarted = session->take_tcp_latency_samples();
-    CHECK(restarted.tcp_write.count == 2);
-    CHECK(restarted.steam_receive_wait.count == 1);
-    CHECK(restarted.steam_to_tcp.count == 1);
+    CHECK(restarted.tcp_write.count == 3);
+    CHECK(restarted.steam_receive_wait.count == 2);
+    CHECK(restarted.steam_receive_wait.total == 113ms);
+    CHECK(restarted.steam_to_tcp.count == 2);
+    CHECK(restarted.steam_receive_over_20ms == 1);
+    CHECK(restarted.steam_receive_over_50ms == 1);
+    CHECK(restarted.steam_receive_over_100ms == 1);
+    CHECK(restarted.receive_peak_at == now - 1ms);
+    REQUIRE(restarted.receive_peak_poll);
+    CHECK(restarted.receive_peak_poll->gap == 95ms);
+    CHECK(restarted.receive_peak_poll->clock_sample == 20us);
+    CHECK(restarted.receive_peak_poll->previous_messages == 0);
+    CHECK(restarted.receive_peak_poll->longest_stage == "steam_callbacks");
 
     session->set_tcp_latency_diagnostics(false);
     session->receive_wire_message(inbound_wire, timing());
     io_context.restart();
     io_context.run_for(std::chrono::milliseconds{20});
     CHECK(session->take_tcp_latency_samples().tcp_write.count == 0);
-    CHECK(session->statistics().steam_to_tcp_bytes == 6 * inbound_payload.size());
+    CHECK(session->statistics().steam_to_tcp_bytes == 7 * inbound_payload.size());
     CHECK(session->state() == steam_tunnel::SessionState::active);
 
     session->stop();
@@ -692,6 +731,7 @@ TEST_CASE("TCP reads follow Steam queue delay and resume without losing ordered 
         [&] { return queue; }, [](int, std::string) {});
     session->start();
     accept_client_peer(session, io);
+    session->set_tcp_latency_diagnostics(true);
     auto [local, peer] = make_socket_pair(io);
     REQUIRE(session->try_attach_client_socket(std::move(local)));
     const auto pump = [&] {
@@ -720,6 +760,11 @@ TEST_CASE("TCP reads follow Steam queue delay and resume without losing ordered 
     queue.pending_bytes = 7U * 1024U;
     pump();
     REQUIRE(delivered.empty());
+    const auto paused = session->take_tcp_latency_samples();
+    CHECK(paused.read_pause_starts == 1);
+    CHECK(paused.read_delay_checks > 1);
+    CHECK(paused.read_retry_late.count > 0);
+    CHECK(paused.read_pause_age.peak >= 30ms);
 
     constexpr std::size_t wire_budget = (256U * 1024U * 50U) / 1000U;
     for (int refill = 0; refill < 20 && delivered.size() < data.size(); ++refill) {

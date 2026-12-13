@@ -88,20 +88,42 @@ struct TunnelSessionStatistics {
 struct LatencySamples {
     std::size_t count{};
     std::chrono::microseconds peak{};
+    std::chrono::microseconds total{};
 
     void add(std::chrono::microseconds elapsed) noexcept {
         ++count;
         peak = std::max(peak, elapsed);
+        total += elapsed;
     }
 };
 
 /** @brief Per-interval local TCP timing samples. All clocks are local to this process. */
 struct TcpLatencySamples {
     LatencySamples batch_wait;
+    LatencySamples steam_submit;
     LatencySamples steam_receive_wait;
+    std::optional<ReceivePollContext> receive_peak_poll;
+    std::chrono::steady_clock::time_point receive_peak_at{};
+    LatencySamples poll_to_dispatch;
+    LatencySamples dispatch_to_write_queue;
+    LatencySamples tcp_write_queue_wait;
     LatencySamples poll_to_tcp_write;
     LatencySamples tcp_write;
     LatencySamples steam_to_tcp;
+    LatencySamples read_pause_age;
+    LatencySamples read_retry_late;
+    LatencySamples batch_timer_late;
+    std::size_t read_pause_starts{};
+    std::size_t read_delay_checks{};
+    std::size_t read_byte_checks{};
+    std::size_t read_budget_checks{};
+    std::size_t steam_receive_over_20ms{};
+    std::size_t steam_receive_over_50ms{};
+    std::size_t steam_receive_over_100ms{};
+    std::size_t write_queue_peak_bytes{};
+    std::size_t write_queue_peak_frames{};
+    std::size_t bytes_sent{};
+    std::size_t bytes_written{};
 };
 
 /** @brief Bridges one Steam P2P peer with its enabled TCP and UDP channels. */
@@ -170,10 +192,12 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     struct IncomingTiming {
         TransportReceiveTiming transport;
         std::uint64_t epoch;
+        std::chrono::steady_clock::time_point dispatched_at;
     };
     struct TcpWrite {
         std::vector<std::byte> data;
         std::optional<IncomingTiming> timing;
+        std::chrono::steady_clock::time_point queued_at;
     };
     struct BatchTiming {
         std::chrono::steady_clock::time_point started;
@@ -202,8 +226,9 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     void flush_aggregate();
     void enqueue_tcp_write(std::vector<std::byte> data, const std::optional<IncomingTiming>& timing);
     void begin_tcp_write();
-    void record_tcp_write(const IncomingTiming& timing,
-                          std::chrono::steady_clock::time_point started);
+    void record_tcp_write(const TcpWrite& write, std::chrono::steady_clock::time_point started);
+    void record_timer_lateness(LatencySamples TcpLatencySamples::* samples,
+                               const BatchTiming& timer);
 
     void start_handshake_timeout();
     void start_health_check();
@@ -240,6 +265,7 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     std::array<std::byte, TunnelProtocol::max_tcp_data_payload_size> read_buffer_{};
     std::vector<std::byte> aggregate_buffer_;
     std::optional<BatchTiming> batch_timing_;
+    std::optional<BatchTiming> read_pause_timing_;
     std::deque<std::shared_ptr<TcpWrite>> tcp_write_queue_;
     std::size_t tcp_write_queue_bytes_{};
     // Odd epochs collect diagnostics. Toggling invalidates samples from in-flight operations.

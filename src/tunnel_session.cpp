@@ -169,10 +169,12 @@ void TunnelSession::record_local_udp_drop() noexcept {
 
 void TunnelSession::receive_wire_message(const std::span<const std::byte> wire_message,
                                         const std::optional<TransportReceiveTiming> timing) {
-    std::vector<std::byte> owned{wire_message.begin(), wire_message.end()};
     const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
-    const auto incoming = timing && epoch % 2 != 0 ? std::optional{IncomingTiming{*timing, epoch}}
-                                                   : std::nullopt;
+    const auto incoming =
+        timing && epoch % 2 != 0
+            ? std::optional{IncomingTiming{*timing, epoch, std::chrono::steady_clock::now()}}
+            : std::nullopt;
+    std::vector<std::byte> owned{wire_message.begin(), wire_message.end()};
     const std::shared_ptr<TunnelSession> self = shared_from_this();
     asio::post(strand_, [self, wire_message = std::move(owned), incoming]() mutable {
         self->handle_wire_message(std::move(wire_message), incoming);
@@ -566,14 +568,34 @@ void TunnelSession::begin_tcp_read() {
         wire_budget = std::min(byte_budget, std::max(time_budget, minimum_wire_budget));
     }
 
-    if ((read_paused_ ? buffered > low_watermark : buffered >= high_watermark) ||
-        (read_paused_ ? wait > tcp_queue_resume : wait >= tcp_queue_pause) ||
-        wire_budget <= reserved) {
+    const bool blocked_by_bytes =
+        read_paused_ ? buffered > low_watermark : buffered >= high_watermark;
+    const bool blocked_by_delay = read_paused_ ? wait > tcp_queue_resume : wait >= tcp_queue_pause;
+    const bool blocked_by_budget = wire_budget <= reserved;
+    const bool should_pause = blocked_by_bytes || blocked_by_delay || blocked_by_budget;
+    if (const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+        epoch % 2 != 0 && (should_pause || read_paused_)) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!read_pause_timing_ || read_pause_timing_->epoch != epoch)
+            read_pause_timing_ = BatchTiming{now, epoch};
+        std::scoped_lock lock{tcp_latency_mutex_};
+        if (epoch == tcp_latency_epoch_.load(std::memory_order_relaxed)) {
+            tcp_latency_samples_.read_pause_starts += should_pause && !read_paused_;
+            tcp_latency_samples_.read_delay_checks += blocked_by_delay;
+            tcp_latency_samples_.read_byte_checks += blocked_by_bytes;
+            tcp_latency_samples_.read_budget_checks += blocked_by_budget;
+            const auto elapsed = now - read_pause_timing_->started;
+            tcp_latency_samples_.read_pause_age.add(
+                std::chrono::duration_cast<std::chrono::microseconds>(elapsed));
+        }
+    }
+    if (should_pause) {
         read_paused_ = true;
         schedule_backpressure_check();
         return;
     }
     read_paused_ = false;
+    read_pause_timing_.reset();
     read_in_progress_ = true;
 
     const std::shared_ptr<TunnelSession> self = shared_from_this();
@@ -588,9 +610,12 @@ void TunnelSession::begin_tcp_read() {
 void TunnelSession::schedule_backpressure_check() {
     backpressure_timer_.expires_after(backpressure_poll_interval);
     const std::shared_ptr<TunnelSession> self = shared_from_this();
+    const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
+    const auto deadline = backpressure_timer_.expiry();
     backpressure_timer_.async_wait(
-        asio::bind_executor(strand_, [self](const std::error_code& error) {
+        asio::bind_executor(strand_, [self, epoch, deadline](const std::error_code& error) {
             if (!error) {
+                self->record_timer_lateness(&TcpLatencySamples::read_retry_late, {deadline, epoch});
                 self->begin_tcp_read();
             }
         }));
@@ -652,13 +677,15 @@ void TunnelSession::append_tcp_data(const std::span<const std::byte> data) {
     aggregation_timer_active_ = true;
     aggregation_timer_.expires_after(aggregation_delay);
     const std::shared_ptr<TunnelSession> self = shared_from_this();
-    aggregation_timer_.async_wait(
-        asio::bind_executor(strand_, [self](const std::error_code& error) {
-            self->aggregation_timer_active_ = false;
-            if (!error) {
-                self->flush_aggregate();
-            }
-        }));
+    const auto deadline = aggregation_timer_.expiry();
+    aggregation_timer_.async_wait(asio::bind_executor(strand_, [self, epoch, deadline](
+                                                                   const std::error_code& error) {
+        self->aggregation_timer_active_ = false;
+        if (!error) {
+            self->record_timer_lateness(&TcpLatencySamples::batch_timer_late, {deadline, epoch});
+            self->flush_aggregate();
+        }
+    }));
 }
 
 void TunnelSession::flush_aggregate() {
@@ -684,8 +711,37 @@ void TunnelSession::enqueue_tcp_write(std::vector<std::byte> data,
         return;
     }
 
+    const auto queued_at =
+        timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     tcp_write_queue_bytes_ += data.size();
-    tcp_write_queue_.push_back(std::make_shared<TcpWrite>(std::move(data), timing));
+    tcp_write_queue_.push_back(std::make_shared<TcpWrite>(std::move(data), timing, queued_at));
+    if (timing) {
+        std::scoped_lock lock{tcp_latency_mutex_};
+        if (timing->epoch == tcp_latency_epoch_.load(std::memory_order_relaxed)) {
+            auto& samples = tcp_latency_samples_;
+            using std::chrono::duration_cast;
+            using std::chrono::microseconds;
+            samples.poll_to_dispatch.add(
+                duration_cast<microseconds>(timing->dispatched_at - timing->transport.polled_at));
+            samples.dispatch_to_write_queue.add(
+                duration_cast<microseconds>(queued_at - timing->dispatched_at));
+            if (const auto wait = timing->transport.steam_receive_wait) {
+                if (samples.steam_receive_wait.count == 0 ||
+                    *wait > samples.steam_receive_wait.peak) {
+                    samples.receive_peak_poll = timing->transport.poll;
+                    samples.receive_peak_at = timing->transport.polled_at;
+                }
+                samples.steam_receive_wait.add(*wait);
+                samples.steam_receive_over_20ms += *wait > std::chrono::milliseconds{20};
+                samples.steam_receive_over_50ms += *wait > std::chrono::milliseconds{50};
+                samples.steam_receive_over_100ms += *wait > std::chrono::milliseconds{100};
+            }
+            samples.write_queue_peak_bytes =
+                std::max(samples.write_queue_peak_bytes, tcp_write_queue_bytes_);
+            samples.write_queue_peak_frames =
+                std::max(samples.write_queue_peak_frames, tcp_write_queue_.size());
+        }
+    }
     begin_tcp_write();
 }
 
@@ -717,28 +773,43 @@ void TunnelSession::begin_tcp_write() {
                     return;
                 }
                 if (write->timing)
-                    self->record_tcp_write(*write->timing, started);
+                    self->record_tcp_write(*write, started);
                 self->steam_to_tcp_bytes_.fetch_add(transferred, std::memory_order_relaxed);
                 self->begin_tcp_write();
             }));
 }
 
-void TunnelSession::record_tcp_write(const IncomingTiming& timing,
+void TunnelSession::record_tcp_write(const TcpWrite& write,
                                      const std::chrono::steady_clock::time_point started) {
+    const auto& timing = *write.timing;
     const auto finished = std::chrono::steady_clock::now();
     std::scoped_lock lock{tcp_latency_mutex_};
     if (timing.epoch != tcp_latency_epoch_.load(std::memory_order_relaxed))
         return;
     using std::chrono::duration_cast;
     using std::chrono::microseconds;
+    tcp_latency_samples_.tcp_write_queue_wait.add(
+        duration_cast<microseconds>(started - write.queued_at));
     tcp_latency_samples_.poll_to_tcp_write.add(
         duration_cast<microseconds>(started - timing.transport.polled_at));
     tcp_latency_samples_.tcp_write.add(duration_cast<microseconds>(finished - started));
+    tcp_latency_samples_.bytes_written += write.data.size();
     if (const auto wait = timing.transport.steam_receive_wait) {
-        tcp_latency_samples_.steam_receive_wait.add(*wait);
         tcp_latency_samples_.steam_to_tcp.add(
             *wait + duration_cast<microseconds>(finished - timing.transport.polled_at));
     }
+}
+
+void TunnelSession::record_timer_lateness(LatencySamples TcpLatencySamples::* samples,
+                                          const BatchTiming& timer) {
+    if (timer.epoch % 2 == 0)
+        return;
+    const auto elapsed = std::chrono::steady_clock::now() - timer.started;
+    std::scoped_lock lock{tcp_latency_mutex_};
+    if (timer.epoch == tcp_latency_epoch_.load(std::memory_order_relaxed))
+        (tcp_latency_samples_.*samples)
+            .add(std::max(std::chrono::microseconds::zero(),
+                          std::chrono::duration_cast<std::chrono::microseconds>(elapsed)));
 }
 
 void TunnelSession::start_handshake_timeout() {
@@ -815,6 +886,9 @@ bool TunnelSession::send_data(std::vector<std::byte> payload) {
     if (!tcp_active_ || tcp_channel_id_ == 0U || payload.empty()) {
         return false;
     }
+    const auto started =
+        batch_timing_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto payload_size = payload.size();
     try {
         const auto pending = send_queue_handler_().buffered_bytes();
         if (payload.size() + TunnelProtocol::header_size >
@@ -833,11 +907,16 @@ bool TunnelSession::send_data(std::vector<std::byte> payload) {
         .payload = std::move(payload),
     });
     if (sent && batch_timing_) {
+        const auto finished = std::chrono::steady_clock::now();
         const auto batch_wait = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - batch_timing_->started);
+            finished - batch_timing_->started);
         std::scoped_lock lock{tcp_latency_mutex_};
-        if (batch_timing_->epoch == tcp_latency_epoch_.load(std::memory_order_relaxed))
+        if (batch_timing_->epoch == tcp_latency_epoch_.load(std::memory_order_relaxed)) {
             tcp_latency_samples_.batch_wait.add(batch_wait);
+            tcp_latency_samples_.steam_submit.add(
+                std::chrono::duration_cast<std::chrono::microseconds>(finished - started));
+            tcp_latency_samples_.bytes_sent += payload_size;
+        }
     }
     return sent;
 }
@@ -870,6 +949,7 @@ void TunnelSession::clear_stream_resources() {
     aggregation_timer_active_ = false;
     read_in_progress_ = false;
     read_paused_ = false;
+    read_pause_timing_.reset();
     write_in_progress_ = false;
 
     if (connector_) {
