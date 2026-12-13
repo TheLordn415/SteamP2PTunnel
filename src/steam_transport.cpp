@@ -243,18 +243,16 @@ HSteamNetConnection SteamTransport::connect(const std::uint64_t remote_steam_id,
     if (connection == k_HSteamNetConnection_Invalid) {
         throw SteamTransportError("Failed to start the P2P connection");
     }
-    if (!sockets_->SetConnectionPollGroup(connection, poll_group_)) {
-        sockets_->CloseConnection(connection, k_ESteamNetConnectionEnd_AppException_Generic,
-                                  "Failed to assign the P2P poll group", false);
-        throw SteamTransportError("Failed to assign the P2P connection to its poll group");
-    }
-
     {
         std::scoped_lock lock{mutex_};
         connections_.emplace(
             connection, ConnectionRecord{.remote_steam_id = remote_steam_id, .inbound = false});
     }
     return connection;
+}
+
+bool SteamTransport::enable_receive(const HSteamNetConnection connection) const {
+    return sockets_->SetConnectionPollGroup(connection, poll_group_);
 }
 
 SendOutcome SteamTransport::send(const HSteamNetConnection connection,
@@ -575,26 +573,6 @@ void SteamTransport::on_connection_status_changed(
             };
             sockets_->CloseConnection(connection, k_ESteamNetConnectionEnd_AppException_Generic,
                                       debug_message.c_str(), false);
-            emit_event(transport_event);
-            return;
-        }
-        if (!sockets_->SetConnectionPollGroup(connection, poll_group_)) {
-            constexpr std::string_view debug_message =
-                "SetConnectionPollGroup failed for an accepted P2P connection";
-            const TransportEvent transport_event{
-                .type = TransportEvent::Type::disconnected,
-                .connection = connection,
-                .remote_steam_id = remote_steam_id,
-                .old_state = event->m_eOldState,
-                .state = event->m_info.m_eState,
-                .end_reason = k_ESteamNetConnectionEnd_AppException_Generic,
-                .debug_message = std::string{debug_message},
-                .relay_pop = render_pop(event->m_info.m_idPOPRelay),
-                .remote_pop = render_pop(event->m_info.m_idPOPRemote),
-                .detailed_status = detailed_connection_status(sockets_, connection),
-            };
-            sockets_->CloseConnection(connection, k_ESteamNetConnectionEnd_AppException_Generic,
-                                      debug_message.data(), false);
             emit_event(transport_event);
             return;
         }

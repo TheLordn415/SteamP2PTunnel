@@ -163,6 +163,9 @@ class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
     /** @brief Queues one complete Steam wire message for validation and processing. */
     void receive_wire_message(std::span<const std::byte> wire_message,
                               std::optional<TransportReceiveTiming> timing = std::nullopt);
+    /** @brief Transfers ownership of a received frame to the session strand. */
+    void receive_owned_wire_message(std::vector<std::byte> wire_message,
+                                    std::optional<TransportReceiveTiming> timing);
 
     /** @brief Starts or stops timing the current session without changing the tunnel. */
     void set_tcp_latency_diagnostics(bool enabled);

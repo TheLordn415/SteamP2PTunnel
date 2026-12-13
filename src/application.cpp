@@ -6,6 +6,7 @@
 #include "steam_tunnel/lobby_manager.hpp"
 #include "steam_tunnel/log_actions.hpp"
 #include "steam_tunnel/logging.hpp"
+#include "steam_tunnel/receive_loop.hpp"
 #include "steam_tunnel/runtime_paths.hpp"
 #include "steam_tunnel/session_event_logger.hpp"
 #include "steam_tunnel/session_nonce.hpp"
@@ -62,6 +63,8 @@ constexpr auto status_snapshot_interval = std::chrono::seconds{1};
 constexpr auto lobby_health_interval = std::chrono::seconds{1};
 constexpr auto tcp_diagnostics_sample_interval = std::chrono::milliseconds{50};
 constexpr auto tcp_diagnostics_log_interval = std::chrono::seconds{1};
+constexpr std::size_t receive_batch_size = 64U;
+constexpr std::size_t receive_max_batches = 4U;
 
 using DiagnosticClock = std::chrono::steady_clock;
 using DiagnosticTime = std::chrono::microseconds;
@@ -89,10 +92,13 @@ constexpr auto loop_stage_names = std::to_array<std::string_view>(
      "sleep_overrun"});
 static_assert(loop_stage_names.size() == static_cast<std::size_t>(LoopStage::count));
 
-struct LoopDiagnosticSamples {
-    std::array<LatencySamples, loop_stage_names.size()> stages;
+using LoopStageSamples = std::array<LatencySamples, loop_stage_names.size()>;
+
+struct ReceiveDiagnosticSamples {
+    LoopStageSamples stages;
     LatencySamples poll_gap;
     LatencySamples sleep;
+    std::optional<bool> high_resolution_timer;
     std::size_t polls{};
     std::size_t empty_polls{};
     std::size_t full_polls{};
@@ -101,8 +107,8 @@ struct LoopDiagnosticSamples {
     std::size_t drain_limit_hits{};
 };
 
-struct LoopDiagnostics {
-    LoopDiagnosticSamples samples;
+struct ReceiveDiagnostics {
+    ReceiveDiagnosticSamples samples;
     std::optional<DiagnosticClock::time_point> last_poll;
     std::optional<std::size_t> previous_messages;
     std::string_view longest_stage{"none"};
@@ -415,6 +421,7 @@ class Application::Impl final {
 
     void stop_session() {
         session_reset_pending_ = false;
+        stop_receive_thread();
         // Drain cancellation handlers before reusing ports or destroying transport callbacks.
         client_delivery_.store({});
         if (client_listeners_)
@@ -540,6 +547,46 @@ class Application::Impl final {
                 }
             });
         }
+    }
+
+    void start_receive_thread() {
+        if (receive_thread_.joinable())
+            return;
+        receive_thread_ = std::jthread([this](std::stop_token stop) {
+            try {
+                std::size_t iterations{};
+                run_receive_loop(stop, [this, stop, &iterations](auto wait) {
+                    drain_messages(stop, wait);
+                    if (++iterations % 512U == 0)
+                        SteamAPI_ReleaseCurrentThreadMemory();
+                });
+            } catch (const std::exception& error) {
+                std::scoped_lock lock{receive_error_mutex_};
+                receive_error_ = std::string{"Steam receive thread failed: "} + error.what();
+            }
+            SteamAPI_ReleaseCurrentThreadMemory();
+        });
+    }
+
+    void stop_receive_thread() {
+        if (receive_thread_.joinable()) {
+            receive_thread_.request_stop();
+            receive_thread_.join();
+        }
+        // A new lobby starts with fresh receive counters and no preceding poll.
+        receive_diagnostics_ = {};
+        std::scoped_lock lock{receive_error_mutex_};
+        receive_error_.clear();
+    }
+
+    void check_receive_error() {
+        std::string error;
+        {
+            std::scoped_lock lock{receive_error_mutex_};
+            error.swap(receive_error_);
+        }
+        if (!error.empty())
+            fail(std::move(error));
     }
 
     void start_status_page(const std::filesystem::path& web_root) {
@@ -1419,8 +1466,8 @@ class Application::Impl final {
         }
         const std::shared_ptr<TunnelSession> session =
             make_session(SessionRole::host, connection, remote_steam_id);
-        sessions_.emplace(connection, session);
-        session->start();
+        if (!activate_session(connection, session))
+            return;
         spdlog::info("Created Host TunnelSession for Steam user {}",
                      steam_runtime_->user_label(remote_steam_id));
     }
@@ -1432,8 +1479,26 @@ class Application::Impl final {
         }
         const std::shared_ptr<TunnelSession> session =
             make_session(SessionRole::client, connection, remote_steam_id);
-        sessions_.emplace(connection, session);
+        static_cast<void>(activate_session(connection, session));
+    }
+
+    bool activate_session(const HSteamNetConnection connection,
+                          const std::shared_ptr<TunnelSession>& session) {
         session->start();
+        {
+            std::scoped_lock lock{receive_sessions_mutex_};
+            sessions_.emplace(connection, session);
+        }
+        // Steam retains early messages on the connection until its session can receive them.
+        if (!steam_transport_->enable_receive(connection)) {
+            constexpr char reason[] = "Failed to assign the P2P connection to its poll group";
+            steam_transport_->close_connection(
+                connection, k_ESteamNetConnectionEnd_AppException_Generic, reason);
+            disconnect_session(connection, reason, true);
+            return false;
+        }
+        start_receive_thread();
+        return true;
     }
 
     void start_client_listeners(const HSteamNetConnection connection) {
@@ -1499,18 +1564,24 @@ class Application::Impl final {
 
     void disconnect_session(const HSteamNetConnection connection, const std::string& reason,
                             const bool allow_client_reconnect) {
-        const auto iterator = sessions_.find(connection);
-        if (iterator != sessions_.end()) {
+        decltype(sessions_)::node_type entry;
+        {
+            std::scoped_lock lock{receive_sessions_mutex_};
+            entry = sessions_.extract(connection);
+        }
+        if (sessions_.empty())
+            stop_receive_thread();
+        if (!entry.empty()) {
+            const auto& session = entry.mapped();
             if (saved_config_.tcp_latency_diagnostics)
-                log_tcp_latency(connection, *iterator->second);
-            const TunnelSessionStatistics stats = iterator->second->statistics();
+                log_tcp_latency(connection, *session);
+            const TunnelSessionStatistics stats = session->statistics();
             spdlog::info("Session {} closed: {}; TCP {}/{}, UDP {}/{} bytes, UDP drops {}",
-                         steam_runtime_->user_label(iterator->second->remote_steam_id()), reason,
+                         steam_runtime_->user_label(session->remote_steam_id()), reason,
                          stats.tcp_to_steam_bytes, stats.steam_to_tcp_bytes,
                          stats.udp_to_steam_bytes, stats.steam_to_udp_bytes,
                          stats.udp_dropped_datagrams);
-            iterator->second->transport_disconnected(reason);
-            sessions_.erase(iterator);
+            session->transport_disconnected(reason);
         }
 
         if (role_ == Command::client && connection == client_connection_) {
@@ -1782,16 +1853,24 @@ class Application::Impl final {
     }
 
     void set_tcp_latency_diagnostics(const bool enabled) {
-        for (const auto& [connection, session] : sessions_) {
-            if (!enabled)
+        if (!enabled)
+            for (const auto& [connection, session] : sessions_)
                 log_tcp_latency(connection, *session);
-            session->set_tcp_latency_diagnostics(enabled);
+        {
+            std::scoped_lock lock{receive_diagnostics_mutex_, receive_sessions_mutex_};
+            ++receive_diagnostics_epoch_;
+            receive_diagnostics_ = {};
+            for (const auto& [connection, session] : sessions_) {
+                static_cast<void>(connection);
+                session->set_tcp_latency_diagnostics(enabled);
+            }
         }
         steam_latency_samples_.clear();
-        loop_diagnostics_ = {};
+        main_stage_samples_ = {};
+        main_sleep_samples_ = {};
         next_tcp_diagnostics_sample_ = {};
         next_tcp_diagnostics_log_ = std::chrono::steady_clock::now() + tcp_diagnostics_log_interval;
-        tcp_diagnostics_logger_->info("TCP latency diagnostics {} schema=2 unix_ms={}",
+        tcp_diagnostics_logger_->info("TCP latency diagnostics {} schema=3 unix_ms={}",
                                       enabled ? "enabled" : "disabled", current_unix_ms());
         tcp_diagnostics_logger_->flush();
     }
@@ -1920,7 +1999,13 @@ class Application::Impl final {
         if (now < next_tcp_diagnostics_log_)
             return;
         next_tcp_diagnostics_log_ = now + tcp_diagnostics_log_interval;
-        const auto samples = std::exchange(loop_diagnostics_.samples, {});
+        const auto stages_snapshot = std::exchange(main_stage_samples_, {});
+        const auto sleep = std::exchange(main_sleep_samples_, {});
+        ReceiveDiagnosticSamples receive;
+        {
+            std::scoped_lock lock{receive_diagnostics_mutex_};
+            receive = std::exchange(receive_diagnostics_.samples, {});
+        }
         if (sessions_.empty())
             return;
         for (const auto& [connection, session] : sessions_)
@@ -1928,10 +2013,14 @@ class Application::Impl final {
         const bool tcp_active = std::ranges::any_of(sessions_, [](const auto& entry) {
             return entry.second->tcp_state() == ChannelState::active;
         });
-        if (samples.polls > 0 && tcp_active) {
+        if (receive.polls > 0 && tcp_active) {
             std::string stages;
             for (std::size_t index = 0; index < loop_stage_names.size(); ++index) {
-                const auto& stage = samples.stages[index];
+                const auto& stage =
+                    index == static_cast<std::size_t>(LoopStage::receive_call) ||
+                            index == static_cast<std::size_t>(LoopStage::receive_dispatch)
+                        ? receive.stages[index]
+                        : stages_snapshot[index];
                 if (stage.count > 0)
                     stages += spdlog::fmt_lib::format(" {}_peak_ms={}", loop_stage_names[index],
                                                       latency_ms(stage));
@@ -1939,48 +2028,74 @@ class Application::Impl final {
             tcp_diagnostics_logger_->info(
                 "TCP loop unix_ms={} lobby={} sessions={} poll_gap_avg_ms={} poll_gap_peak_ms={} "
                 "polls={} empty_polls={} full_polls={} sdk_messages={} routed_messages={} "
-                "drain_limit_hits={} sleep_peak_ms={}{}",
+                "drain_limit_hits={} sleep_peak_ms={} receive_wait_peak_ms={} "
+                "receive_wait_overrun_peak_ms={} receive_timer={}{}",
                 current_unix_ms(), lobby_manager_ ? lobby_manager_->lobby_id() : 0U,
-                sessions_.size(), average_latency_ms(samples.poll_gap),
-                latency_ms(samples.poll_gap), samples.polls, samples.empty_polls,
-                samples.full_polls, samples.messages, samples.routed_messages,
-                samples.drain_limit_hits, latency_ms(samples.sleep), stages);
+                sessions_.size(), average_latency_ms(receive.poll_gap),
+                latency_ms(receive.poll_gap), receive.polls, receive.empty_polls,
+                receive.full_polls, receive.messages, receive.routed_messages,
+                receive.drain_limit_hits, latency_ms(sleep), latency_ms(receive.sleep),
+                latency_ms(receive.stages[static_cast<std::size_t>(LoopStage::sleep_overrun)]),
+                !receive.high_resolution_timer   ? "n/a"
+                : *receive.high_resolution_timer ? "high_resolution"
+                                                 : "timeout",
+                stages);
         }
         tcp_diagnostics_logger_->flush();
     }
 
-    void drain_messages(const bool measure) {
-        constexpr std::size_t batch_size = 64U;
-        constexpr std::size_t max_batches_per_tick = 4U;
-        for (std::size_t batch = 0; batch < max_batches_per_tick; ++batch) {
-            auto received = steam_transport_->receive_messages(batch_size, measure);
+    void drain_messages(const std::stop_token stop, std::optional<ReceiveWaitSample> wait) {
+        for (std::size_t batch = 0; batch < receive_max_batches && !stop.stop_requested();
+             ++batch) {
+            const auto epoch = receive_diagnostics_epoch_.load(std::memory_order_relaxed);
+            auto received = steam_transport_->receive_messages(receive_batch_size, epoch % 2 != 0);
             std::optional<ReceivePollContext> poll;
-            if (received.finished_at)
-                poll = loop_diagnostics_.record_poll(received, batch_size);
-            for (auto& message : received.messages) {
-                const auto session = sessions_.find(message.connection);
-                if (session != sessions_.end()) {
-                    if (message.timing) {
-                        message.timing->poll = poll;
-                        ++loop_diagnostics_.samples.routed_messages;
+            if (received.finished_at) {
+                std::scoped_lock lock{receive_diagnostics_mutex_};
+                if (epoch == receive_diagnostics_epoch_.load(std::memory_order_relaxed)) {
+                    if (batch == 0 && wait && receive_diagnostics_.last_poll) {
+                        receive_diagnostics_.samples.sleep.add(wait->elapsed);
+                        receive_diagnostics_.samples.high_resolution_timer = wait->high_resolution;
+                        receive_diagnostics_.record(
+                            LoopStage::sleep_overrun,
+                            std::max(DiagnosticTime::zero(),
+                                     wait->elapsed - receive_poll_interval));
                     }
-                    session->second->receive_wire_message(message.data, message.timing);
-                } else {
-                    steam_transport_->close_connection(
-                        message.connection, k_ESteamNetConnectionEnd_App_Generic,
-                        "Message arrived without an active TunnelSession");
+                    poll = receive_diagnostics_.record_poll(received, receive_batch_size);
                 }
             }
-            if (received.finished_at) {
-                loop_diagnostics_.record(LoopStage::receive_dispatch,
-                                         std::chrono::duration_cast<DiagnosticTime>(
-                                             DiagnosticClock::now() - *received.finished_at));
+            std::size_t routed{};
+            for (auto& message : received.messages) {
+                if (stop.stop_requested())
+                    return;
+                std::scoped_lock lock{receive_sessions_mutex_};
+                if (const auto session = sessions_.find(message.connection);
+                    session != sessions_.end()) {
+                    if (poll && epoch == receive_diagnostics_epoch_.load(std::memory_order_relaxed))
+                        message.timing->poll = poll;
+                    else
+                        message.timing.reset();
+                    session->second->receive_owned_wire_message(std::move(message.data),
+                                                                message.timing);
+                    ++routed;
+                }
             }
-            if (received.messages.size() < batch_size)
+            const bool full = received.sdk_message_count == receive_batch_size;
+            if (poll) {
+                const auto elapsed = DiagnosticClock::now() - *received.finished_at;
+                std::scoped_lock lock{receive_diagnostics_mutex_};
+                if (epoch == receive_diagnostics_epoch_.load(std::memory_order_relaxed)) {
+                    receive_diagnostics_.record(
+                        LoopStage::receive_dispatch,
+                        std::chrono::duration_cast<DiagnosticTime>(elapsed));
+                    receive_diagnostics_.samples.routed_messages += routed;
+                    receive_diagnostics_.samples.drain_limit_hits +=
+                        full && batch + 1 == receive_max_batches;
+                }
+            }
+            if (!full)
                 return;
         }
-        if (measure)
-            ++loop_diagnostics_.samples.drain_limit_hits;
     }
 
     void prompt_for_lobby_id() {
@@ -2044,8 +2159,9 @@ class Application::Impl final {
                 const auto started = DiagnosticClock::now();
                 operation();
                 if (saved_config_.tcp_latency_diagnostics)
-                    loop_diagnostics_.record(stage, std::chrono::duration_cast<DiagnosticTime>(
-                                                        DiagnosticClock::now() - started));
+                    main_stage_samples_[static_cast<std::size_t>(stage)].add(
+                        std::chrono::duration_cast<DiagnosticTime>(DiagnosticClock::now() -
+                                                                   started));
             };
             if (desktop_shell_)
                 measure(LoopStage::desktop, [this] { desktop_shell_->pump(); });
@@ -2054,6 +2170,7 @@ class Application::Impl final {
             measure(LoopStage::commands, [this] { drain_commands(); });
             if (steam_runtime_)
                 measure(LoopStage::steam_callbacks, [this] { steam_runtime_->run_callbacks(); });
+            check_receive_error();
             if (session_reset_pending_) {
                 const auto recovery = role_ == Command::host ? "host" : "client";
                 session_reset_pending_ = false;
@@ -2072,7 +2189,6 @@ class Application::Impl final {
                 }
             });
             if (steam_runtime_) {
-                drain_messages(saved_config_.tcp_latency_diagnostics);
                 if (saved_config_.tcp_latency_diagnostics) {
                     measure(LoopStage::steam_sample, [this] { poll_tcp_latency_diagnostics(); });
                     measure(LoopStage::reporting, [this] { report_tcp_diagnostics(); });
@@ -2096,9 +2212,8 @@ class Application::Impl final {
                 std::this_thread::sleep_for(main_loop_interval);
                 const auto elapsed = std::chrono::duration_cast<DiagnosticTime>(
                     DiagnosticClock::now() - before_sleep);
-                loop_diagnostics_.samples.sleep.add(elapsed);
-                loop_diagnostics_.record(
-                    LoopStage::sleep_overrun,
+                main_sleep_samples_.add(elapsed);
+                main_stage_samples_[static_cast<std::size_t>(LoopStage::sleep_overrun)].add(
                     std::max(DiagnosticTime::zero(), elapsed - main_loop_interval));
             }
         }
@@ -2149,6 +2264,7 @@ class Application::Impl final {
         }
         shutdown_started_ = true;
         stop_requested_ = true;
+        stop_receive_thread();
 
         if (status_http_server_) {
             status_http_server_->stop();
@@ -2253,8 +2369,17 @@ class Application::Impl final {
     StatusPageOpener status_page_opener_;
     bool status_page_open_pending_{};
     std::unordered_map<HSteamNetConnection, std::shared_ptr<TunnelSession>> sessions_;
+    // The main thread owns publication and removal. The reader locks only when dispatching.
+    std::mutex receive_sessions_mutex_;
+    std::jthread receive_thread_;
+    std::mutex receive_error_mutex_;
+    std::string receive_error_;
+    std::atomic_uint64_t receive_diagnostics_epoch_{};
+    std::mutex receive_diagnostics_mutex_;
+    ReceiveDiagnostics receive_diagnostics_;
     std::unordered_map<HSteamNetConnection, SteamLatencySamples> steam_latency_samples_;
-    LoopDiagnostics loop_diagnostics_;
+    LoopStageSamples main_stage_samples_{};
+    LatencySamples main_sleep_samples_;
     std::chrono::steady_clock::time_point next_tcp_diagnostics_sample_{};
     std::chrono::steady_clock::time_point next_tcp_diagnostics_log_{};
     std::unordered_map<std::uint64_t, CachedNickname> nickname_cache_;

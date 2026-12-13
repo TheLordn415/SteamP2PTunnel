@@ -36,6 +36,7 @@ add_library(steam_tunnel_core STATIC
     src/log_file.cpp
     src/log_actions.cpp
     src/logging.cpp
+    src/receive_loop.cpp
     src/repeated_event_throttle.cpp
     src/runtime_paths.cpp
     src/session_event_logger.cpp
@@ -205,6 +206,7 @@ if(STEAM_TUNNEL_BUILD_TESTS)
     )
     add_executable(steam_tunnel_integration_tests
         tests/client_listeners_tests.cpp
+        tests/receive_loop_tests.cpp
         tests/status_http_server_tests.cpp
         tests/tcp_tests.cpp
         tests/tunnel_session_tests.cpp

@@ -28,7 +28,6 @@ SteamAPI_RunCallbacks
 → kick queue
 → transport-close queue
 → Client-ready queue
-→ drain up to 256 P2P messages
 → Lobby ownership health
 → normal reconnect
 → forced POP fallback
@@ -37,5 +36,5 @@ SteamAPI_RunCallbacks
 → sleep 10 ms
 ```
 
-Сетевые callbacks не вызывают Steam API напрямую: они сериализуются Asio strand и передают действия main thread через queues. Модель подробнее в [[Concurrency]].
+Входящие P2P-сообщения читает отдельный поток, до 256 за проход. Он передаёт кадры напрямую в strand соответствующей сессии. Изменения лобби и закрытие транспорта выполняет главный поток. Модель подробнее в [[Concurrency]].
 

@@ -129,11 +129,14 @@ class SteamTransport final {
     [[nodiscard]] HSteamNetConnection connect(std::uint64_t remote_steam_id,
                                               std::uint16_t virtual_port);
 
+    /** @brief Makes incoming messages visible after the application starts the peer session. */
+    [[nodiscard]] bool enable_receive(HSteamNetConnection connection) const;
+
     /** @brief Sends one message with the requested delivery guarantees. */
     [[nodiscard]] SendOutcome send(HSteamNetConnection connection, std::span<const std::byte> data,
                                    DeliveryMode mode = DeliveryMode::reliable) const;
 
-    /** @brief Drains up to max_messages messages from the shared poll group. */
+    /** @brief Drains up to max_messages from the poll group. Join the reader before shutdown. */
     [[nodiscard]] TransportReceiveBatch receive_messages(std::size_t max_messages = 32,
                                                          bool measure_latency = false);
 

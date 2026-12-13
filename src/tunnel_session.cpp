@@ -169,14 +169,18 @@ void TunnelSession::record_local_udp_drop() noexcept {
 
 void TunnelSession::receive_wire_message(const std::span<const std::byte> wire_message,
                                         const std::optional<TransportReceiveTiming> timing) {
+    receive_owned_wire_message({wire_message.begin(), wire_message.end()}, timing);
+}
+
+void TunnelSession::receive_owned_wire_message(std::vector<std::byte> wire_message,
+                                               const std::optional<TransportReceiveTiming> timing) {
     const auto epoch = tcp_latency_epoch_.load(std::memory_order_relaxed);
     const auto incoming =
         timing && epoch % 2 != 0
             ? std::optional{IncomingTiming{*timing, epoch, std::chrono::steady_clock::now()}}
             : std::nullopt;
-    std::vector<std::byte> owned{wire_message.begin(), wire_message.end()};
     const std::shared_ptr<TunnelSession> self = shared_from_this();
-    asio::post(strand_, [self, wire_message = std::move(owned), incoming]() mutable {
+    asio::post(strand_, [self, wire_message = std::move(wire_message), incoming]() mutable {
         self->handle_wire_message(std::move(wire_message), incoming);
     });
 }
