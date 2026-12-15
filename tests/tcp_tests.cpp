@@ -93,8 +93,14 @@ TEST_CASE("TcpServer accepts sequential and simultaneous local clients") {
     asio::io_context io_context;
     std::size_t accepted = 0U;
     const auto server = std::make_shared<steam_tunnel::TcpServer>(io_context);
-    const std::uint16_t port = server->start("127.0.0.1", 30000U, 60000U, std::nullopt,
-                                             [&](asio::ip::tcp::socket) { ++accepted; });
+    const std::uint16_t port =
+        server->start("127.0.0.1", 30000U, 60000U, std::nullopt,
+                      [&](asio::ip::tcp::socket socket) {
+                          asio::ip::tcp::no_delay no_delay;
+                          socket.get_option(no_delay);
+                          CHECK(no_delay.value());
+                          ++accepted;
+                      });
     const asio::ip::tcp::endpoint endpoint{asio::ip::address_v4::loopback(), port};
 
     asio::ip::tcp::socket first{io_context};
@@ -133,6 +139,11 @@ TEST_CASE("TcpConnector establishes a loopback connection") {
                            completed = true;
                            result_error = result.error;
                            socket_open = result.socket && result.socket->is_open();
+                           if (socket_open) {
+                               asio::ip::tcp::no_delay no_delay;
+                               result.socket->get_option(no_delay);
+                               CHECK(no_delay.value());
+                           }
                        });
 
     io_context.run();

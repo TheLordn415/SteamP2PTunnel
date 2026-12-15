@@ -174,7 +174,8 @@ steam_networking_availability_name(const ESteamNetworkingAvailability availabili
 }
 
 int steam_send_flags(const DeliveryMode mode) noexcept {
-    return mode == DeliveryMode::reliable ? k_nSteamNetworkingSend_Reliable
+    // TCP data is already batched by TunnelSession. Avoid a second wait in Steam.
+    return mode == DeliveryMode::reliable ? k_nSteamNetworkingSend_ReliableNoNagle
                                           : k_nSteamNetworkingSend_UnreliableNoDelay;
 }
 

@@ -4,6 +4,7 @@
 #include <asio/connect.hpp>
 #include <asio/error.hpp>
 #include <asio/post.hpp>
+#include <spdlog/spdlog.h>
 
 #include <utility>
 
@@ -79,6 +80,12 @@ void TcpConnector::complete(const std::error_code& error) {
 
     TcpConnectResult result{.error = error};
     if (!error) {
+        std::error_code option_error;
+        socket_.set_option(asio::ip::tcp::no_delay(true), option_error);
+        if (option_error) {
+            spdlog::warn("Cannot enable TCP_NODELAY for the target game socket: {}",
+                         option_error.message());
+        }
         result.socket.emplace(std::move(socket_));
     }
     if (completion_handler_) {

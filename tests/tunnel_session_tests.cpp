@@ -190,6 +190,54 @@ TEST_CASE("Client UDP datagrams use unreliable no-delay delivery and preserve dr
     io_context.run_for(std::chrono::milliseconds{20});
 }
 
+TEST_CASE("UDP avoids the Steam send queue when its estimated wait reaches 50 ms") {
+    using namespace std::chrono_literals;
+    using steam_tunnel::UdpDropReason;
+    asio::io_context io;
+    auto options = client_options();
+    options.connection_type = steam_tunnel::ConnectionType::both;
+    steam_tunnel::SendQueueStatus queue;
+    std::size_t submitted{};
+    const auto session = std::make_shared<steam_tunnel::TunnelSession>(
+        io, options,
+        [&](std::span<const std::byte>, steam_tunnel::DeliveryMode mode) {
+            if (mode == steam_tunnel::DeliveryMode::unreliable_no_delay)
+                ++submitted;
+            return steam_tunnel::SendOutcome::queued;
+        },
+        [&] { return queue; }, [](int, std::string) {});
+    session->start();
+    accept_client_peer(session, io);
+    session->set_latency_diagnostics(true);
+
+    const auto send_datagram = [&] {
+        const std::array payload{std::byte{0x01}};
+        session->receive_local_udp_datagram(payload);
+        io.restart();
+        io.poll();
+    };
+
+    queue.estimated_wait = 50ms;
+    send_datagram();
+    CHECK(submitted == 0);
+
+    queue = {.pending_bytes = 5000, .rate_bytes_per_second = 100000, .estimated_wait = 20ms};
+    send_datagram();
+    CHECK(submitted == 0);
+
+    queue = {.pending_bytes = 4900, .unacked_bytes = 80000, .rate_bytes_per_second = 100000};
+    send_datagram();
+    CHECK(submitted == 1);
+    const auto stats = session->take_udp_latency_samples();
+    CHECK(stats.drops[static_cast<std::size_t>(UdpDropReason::steam_queue_delay)] == 2);
+    CHECK(stats.drops[static_cast<std::size_t>(UdpDropReason::steam_queue_limit)] == 0);
+    CHECK(session->statistics().udp_dropped_datagrams == 2);
+
+    session->stop();
+    io.restart();
+    io.poll();
+}
+
 TEST_CASE("Closing the TCP channel leaves UDP active in a combined session") {
     asio::io_context io_context;
     steam_tunnel::TunnelSessionOptions options = client_options();

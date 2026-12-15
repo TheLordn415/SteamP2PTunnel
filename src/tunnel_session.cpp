@@ -30,7 +30,19 @@ constexpr auto aggregation_delay = std::chrono::milliseconds{2};
 constexpr auto backpressure_poll_interval = std::chrono::milliseconds{10};
 constexpr std::chrono::microseconds tcp_queue_pause = std::chrono::milliseconds{50};
 constexpr std::chrono::microseconds tcp_queue_resume = std::chrono::milliseconds{25};
+constexpr auto udp_max_send_wait = std::chrono::milliseconds{50};
 constexpr auto microseconds_per_second = std::chrono::microseconds{std::chrono::seconds{1}}.count();
+
+std::chrono::microseconds pending_send_wait(const SendQueueStatus& queue) {
+    auto wait = queue.estimated_wait.value_or(std::chrono::microseconds::zero());
+    if (queue.rate_bytes_per_second > 0) {
+        // Unacknowledged bytes are already in flight.
+        const auto pending_us = queue.pending_bytes * microseconds_per_second /
+                                static_cast<std::uint64_t>(queue.rate_bytes_per_second);
+        wait = std::max(wait, std::chrono::microseconds{static_cast<std::int64_t>(pending_us)});
+    }
+    return wait;
+}
 
 std::string portable_error_message(const std::string_view context, const std::error_code& error) {
     return std::string{context} + " (error " + std::to_string(error.value()) + ')';
@@ -606,15 +618,12 @@ void TunnelSession::begin_tcp_read() {
     const std::size_t high_watermark = options_.queue_limit_bytes * 3U / 4U;
     const std::size_t low_watermark = options_.queue_limit_bytes / 2U;
 
-    // Unacknowledged bytes are in flight, so only pending bytes count toward send latency.
-    auto wait = queue.estimated_wait.value_or(std::chrono::microseconds::zero());
+    const auto wait = pending_send_wait(queue);
     const auto reserved = aggregate_buffer_.size() + TunnelProtocol::header_size;
     const auto byte_budget = options_.queue_limit_bytes - buffered;
     auto wire_budget = byte_budget;
     if (queue.rate_bytes_per_second > 0) {
         const auto rate = static_cast<std::uint64_t>(queue.rate_bytes_per_second);
-        const auto pending_us = queue.pending_bytes * microseconds_per_second / rate;
-        wait = std::max(wait, std::chrono::microseconds{static_cast<std::int64_t>(pending_us)});
         const auto remaining_us = tcp_queue_pause - std::min(wait, tcp_queue_pause);
         const auto time_budget = static_cast<std::size_t>(rate * remaining_us.count() /
                                                           microseconds_per_second);
@@ -940,10 +949,15 @@ void TunnelSession::send_udp_datagram(std::vector<std::byte> datagram,
         timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const auto size = datagram.size();
     try {
-        const auto pending = send_queue_handler_().buffered_bytes();
+        const auto queue = send_queue_handler_();
+        const auto buffered = queue.buffered_bytes();
         if (size + TunnelProtocol::header_size >
-            options_.queue_limit_bytes - std::min(pending, options_.queue_limit_bytes)) {
+            options_.queue_limit_bytes - std::min(buffered, options_.queue_limit_bytes)) {
             record_udp_drop(UdpDropReason::steam_queue_limit);
+            return;
+        }
+        if (pending_send_wait(queue) >= udp_max_send_wait) {
+            record_udp_drop(UdpDropReason::steam_queue_delay);
             return;
         }
         const auto wire = TunnelProtocol::serialize(Frame{

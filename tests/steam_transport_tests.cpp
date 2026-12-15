@@ -23,7 +23,7 @@ TEST_CASE("Unknown Steam connection end codes retain their diagnostic category")
 
 TEST_CASE("Steam send modes map to the exact networking flags") {
     REQUIRE(steam_tunnel::steam_send_flags(steam_tunnel::DeliveryMode::reliable) ==
-            k_nSteamNetworkingSend_Reliable);
+            k_nSteamNetworkingSend_ReliableNoNagle);
     REQUIRE(steam_tunnel::steam_send_flags(
                 steam_tunnel::DeliveryMode::unreliable_no_delay) ==
             k_nSteamNetworkingSend_UnreliableNoDelay);

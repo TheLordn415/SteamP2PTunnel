@@ -30,6 +30,7 @@ enum class UdpDropReason : std::uint8_t {
     local_queue_full,
     local_socket_error,
     local_foreign_endpoint,
+    steam_queue_delay,
     count,
 };
 

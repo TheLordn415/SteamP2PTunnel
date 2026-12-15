@@ -2099,7 +2099,7 @@ class Application::Impl final {
             "steam_local_quality_min_pct={} steam_remote_quality_min_pct={} "
             "steam_send_queue_peak_ms={} steam_pending_unreliable_peak_B={} "
             "udp_tx_datagrams={} udp_tx_B={} udp_rx_datagrams={} udp_rx_B={} socket_writes={} "
-            "drop_not_ready={} drop_invalid_size={} drop_steam_queue_limit={} "
+            "drop_not_ready={} drop_invalid_size={} drop_steam_queue_limit={} drop_steam_queue_delay={} "
             "drop_steam_rejected={} "
             "drop_local_unavailable={} drop_local_queue_full={} drop_local_socket_error={} "
             "drop_local_foreign_endpoint={}",
@@ -2112,7 +2112,8 @@ class Application::Impl final {
             steam.pending_unreliable_bytes_peak, udp.tx_datagrams, udp.tx_bytes, udp.rx_datagrams,
             udp.rx_bytes, udp.socket_write.count, drop(UdpDropReason::not_ready),
             drop(UdpDropReason::invalid_size), drop(UdpDropReason::steam_queue_limit),
-            drop(UdpDropReason::steam_rejected), drop(UdpDropReason::local_unavailable),
+            drop(UdpDropReason::steam_queue_delay), drop(UdpDropReason::steam_rejected),
+            drop(UdpDropReason::local_unavailable),
             drop(UdpDropReason::local_queue_full), drop(UdpDropReason::local_socket_error),
             drop(UdpDropReason::local_foreign_endpoint));
         diagnostics_logger_->info(

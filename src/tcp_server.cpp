@@ -4,6 +4,7 @@
 #include <asio/dispatch.hpp>
 #include <asio/error.hpp>
 #include <asio/ip/address.hpp>
+#include <spdlog/spdlog.h>
 
 #include <utility>
 
@@ -90,6 +91,12 @@ void TcpServer::accept_next() {
                 return;
             }
             if (!error && self->accept_handler_) {
+                std::error_code option_error;
+                socket.set_option(asio::ip::tcp::no_delay(true), option_error);
+                if (option_error) {
+                    spdlog::warn("Cannot enable TCP_NODELAY for the local game socket: {}",
+                                 option_error.message());
+                }
                 self->accept_handler_(std::move(socket));
             }
             if (error != asio::error::operation_aborted) {
