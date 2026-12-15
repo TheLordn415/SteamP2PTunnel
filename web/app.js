@@ -961,7 +961,7 @@ function renderPlayers(snapshot) {
         : `${bytes(
             (player.pending_reliable_bytes || 0) +
               (player.pending_unreliable_bytes || 0),
-          )} / ${bytes(snapshot.effective_queue_limit_bytes)}`;
+          )} / ${bytes(player.send_queue_limit_bytes ?? snapshot.effective_queue_limit_bytes)}`;
     entry.cells[6].textContent = player.relay_pop || "—";
     entry.cells[7].hidden = !host;
     let button = entry.cells[7].querySelector("button");

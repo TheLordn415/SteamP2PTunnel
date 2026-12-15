@@ -155,7 +155,7 @@ struct UdpLatencySamples {
 class TunnelSession final : public std::enable_shared_from_this<TunnelSession> {
   public:
     using SendHandler = std::function<SendOutcome(std::span<const std::byte>, DeliveryMode)>;
-    using SendQueueHandler = std::function<SendQueueStatus()>;
+    using SendQueueHandler = std::function<SendQueueStatus(DeliveryMode)>;
     using CloseTransportHandler = std::function<void(int, std::string)>;
     using StateHandler = std::function<void(SessionState, SessionEventKind, std::string_view)>;
     using ReadyHandler = std::function<void()>;

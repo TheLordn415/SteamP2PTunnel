@@ -49,6 +49,7 @@ std::string serialize_status_snapshot(const StatusSnapshot& snapshot) {
             {"remote_connection_quality", player.remote_connection_quality},
             {"pending_reliable_bytes", player.pending_reliable_bytes},
             {"pending_unreliable_bytes", player.pending_unreliable_bytes},
+            {"send_queue_limit_bytes", player.send_queue_limit_bytes},
             {"outgoing_bytes_per_second", player.outgoing_bytes_per_second},
             {"incoming_bytes_per_second", player.incoming_bytes_per_second},
             {"relay_pop", player.relay_pop},

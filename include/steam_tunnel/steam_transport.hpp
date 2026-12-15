@@ -1,10 +1,12 @@
 #pragma once
 
+#include "steam_tunnel/config.hpp"
 #include "steam_tunnel/delivery.hpp"
 
 #include <steam/isteamnetworkingsockets.h>
 #include <steam/steam_api.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -74,6 +76,8 @@ struct ConnectionStatistics {
     float incoming_bytes_per_second{};
     int send_rate_bytes_per_second{};
     std::optional<std::chrono::microseconds> send_queue_time;
+    std::optional<std::chrono::microseconds> udp_send_queue_time;
+    bool dedicated_udp_lane{};
     std::string relay_pop;
     std::string remote_pop;
     std::string_view route{"unknown"};
@@ -87,6 +91,10 @@ steam_networking_availability_name(ESteamNetworkingAvailability availability) no
 [[nodiscard]] int steam_send_flags(DeliveryMode mode) noexcept;
 [[nodiscard]] std::optional<SendOutcome> classify_steam_send_result(DeliveryMode mode,
                                                                     EResult result) noexcept;
+[[nodiscard]] SendQueueStatus steam_send_queue_status(
+    const SteamNetConnectionRealTimeStatus_t& connection,
+    const std::optional<std::array<SteamNetConnectionRealTimeLaneStatus_t, 2>>& lanes,
+    DeliveryMode mode) noexcept;
 
 /** @brief Owned copy of one SteamNetworkingSockets message. */
 struct TransportMessage {
@@ -123,11 +131,14 @@ class SteamTransport final {
     void set_queue_limit(std::size_t bytes);
 
     /** @brief Creates the Host P2P listener on the configured virtual port. */
-    void start_listener(std::uint16_t virtual_port);
+    void start_listener(std::uint16_t virtual_port, ConnectionType type);
 
     /** @brief Starts a P2P connection to a Lobby owner. */
     [[nodiscard]] HSteamNetConnection connect(std::uint64_t remote_steam_id,
-                                              std::uint16_t virtual_port);
+                                              std::uint16_t virtual_port, ConnectionType type);
+
+    /** @brief Configures the separate send lane before starting a combined peer session. */
+    [[nodiscard]] EResult enable_udp_send_lane(HSteamNetConnection connection);
 
     /** @brief Makes incoming messages visible after the application starts the peer session. */
     [[nodiscard]] bool enable_receive(HSteamNetConnection connection) const;
@@ -141,7 +152,8 @@ class SteamTransport final {
                                                          bool measure_latency = false);
 
     /** @brief Returns Steam send queue occupancy, pacing rate, and estimated wait. */
-    [[nodiscard]] SendQueueStatus send_queue_status(HSteamNetConnection connection) const;
+    [[nodiscard]] SendQueueStatus send_queue_status(HSteamNetConnection connection,
+                                                     DeliveryMode mode) const;
 
     /** @brief Returns current delivery metrics, or nullopt for an unknown connection. */
     [[nodiscard]] std::optional<ConnectionStatistics>
@@ -183,9 +195,15 @@ class SteamTransport final {
     struct ConnectionRecord {
         std::uint64_t remote_steam_id{};
         bool inbound{};
+        bool dedicated_udp_lane{};
     };
 
-    [[nodiscard]] std::optional<SteamNetConnectionRealTimeStatus_t>
+    struct RealtimeStatus {
+        SteamNetConnectionRealTimeStatus_t connection{};
+        std::optional<std::array<SteamNetConnectionRealTimeLaneStatus_t, 2>> lanes;
+    };
+
+    [[nodiscard]] std::optional<RealtimeStatus>
     realtime_status(HSteamNetConnection connection) const;
     void on_connection_status_changed(SteamNetConnectionStatusChangedCallback_t* event);
     void ensure_poll_group();

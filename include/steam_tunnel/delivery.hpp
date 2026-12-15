@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -34,12 +35,18 @@ enum class UdpDropReason : std::uint8_t {
     count,
 };
 
+/** @brief Extra send buffer reserved for the UDP lane in a combined connection. */
+[[nodiscard]] constexpr std::size_t udp_lane_queue_limit(const std::size_t queue_limit) noexcept {
+    return std::min(queue_limit, std::size_t{64U * 1024U});
+}
+
 /** @brief Transport send capacity observed at a single point in time. */
 struct SendQueueStatus {
     std::size_t pending_bytes{};
     std::size_t unacked_bytes{};
     int rate_bytes_per_second{};
     std::optional<std::chrono::microseconds> estimated_wait;
+    bool dedicated_udp_lane{};
 
     [[nodiscard]] std::size_t buffered_bytes() const noexcept {
         return pending_bytes + unacked_bytes;

@@ -28,6 +28,7 @@ TEST_CASE("Status snapshot preserves 64-bit Steam identifiers as JSON strings") 
             .local_connection_quality = 0.99F,
             .pending_reliable_bytes = 12U,
             .pending_unreliable_bytes = 4U,
+            .send_queue_limit_bytes = 4'259'840U,
             .tcp_state = "active",
             .udp_state = "active",
             .tcp_bytes_sent = 1024U,
@@ -55,6 +56,7 @@ TEST_CASE("Status snapshot preserves 64-bit Steam identifiers as JSON strings") 
     REQUIRE(document.at("players").at(0).at("tcp_state") == "active");
     REQUIRE(document.at("players").at(0).at("udp_state") == "active");
     REQUIRE(document.at("players").at(0).at("pending_unreliable_bytes") == 4U);
+    REQUIRE(document.at("players").at(0).at("send_queue_limit_bytes") == 4'259'840U);
     REQUIRE(document.at("players").at(0).at("udp_datagrams_sent") == 3U);
     REQUIRE(document.at("players").at(0).at("udp_dropped_datagrams") == 1U);
     REQUIRE(document.at("players").at(0).at("bytes_sent") == 1152U);
@@ -79,6 +81,7 @@ TEST_CASE("Unavailable status metrics are serialized as null") {
     REQUIRE(player.at("ping_ms").is_null());
     REQUIRE(player.at("local_connection_quality").is_null());
     REQUIRE(player.at("relay_pop").is_null());
+    REQUIRE(player.at("send_queue_limit_bytes").is_null());
     REQUIRE(player.at("connection_state") == "lobby_only");
 }
 

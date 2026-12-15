@@ -157,6 +157,8 @@ struct SteamLatencySamples {
     std::optional<int> rtt_ms;
     LatencySamples rtt;
     LatencySamples send_queue;
+    LatencySamples udp_send_queue;
+    std::string_view udp_queue_mode{"n/a"};
     std::size_t pending_bytes_peak{};
     std::size_t pending_unreliable_bytes_peak{};
     std::size_t unacked_bytes_peak{};
@@ -1247,6 +1249,10 @@ class Application::Impl final {
                     player.remote_connection_quality = statistics->remote_connection_quality;
                     player.pending_reliable_bytes = statistics->pending_reliable_bytes;
                     player.pending_unreliable_bytes = statistics->pending_unreliable_bytes;
+                    const auto queue_limit = effective_queue_limit(config_);
+                    const auto udp_reserve =
+                        statistics->dedicated_udp_lane ? udp_lane_queue_limit(queue_limit) : 0U;
+                    player.send_queue_limit_bytes = queue_limit + udp_reserve;
                     player.outgoing_bytes_per_second = statistics->outgoing_bytes_per_second;
                     player.incoming_bytes_per_second = statistics->incoming_bytes_per_second;
                     if (!statistics->relay_pop.empty()) {
@@ -1353,7 +1359,8 @@ class Application::Impl final {
                     return;
                 }
                 try {
-                    steam_transport_->start_listener(config_.steam_virtual_port);
+                    steam_transport_->start_listener(config_.steam_virtual_port,
+                                                     config_.connection_type);
                     std::cout << "Lobby created: " << lobby_id << '\n'
                               << "Waiting for clients...\n";
                     spdlog::info("Lobby {} created for up to {} clients", lobby_id,
@@ -1455,7 +1462,8 @@ class Application::Impl final {
         steam_transport_->set_queue_limit(effective_queue_limit(config_));
         if (!configure_routing(forced_pop))
             return;
-        client_connection_ = steam_transport_->connect(client_host_id_, config_.steam_virtual_port);
+        client_connection_ = steam_transport_->connect(client_host_id_, config_.steam_virtual_port,
+                                                        config_.connection_type);
         next_reconnect_.reset();
         spdlog::info("Started P2P connection {} to Host {} using {} routing{}", client_connection_,
                      steam_runtime_->user_label(client_host_id_),
@@ -1543,7 +1551,9 @@ class Application::Impl final {
             [this, connection](const std::span<const std::byte> wire, const DeliveryMode mode) {
                 return steam_transport_->send(connection, wire, mode);
             },
-            [this, connection] { return steam_transport_->send_queue_status(connection); },
+            [this, connection](const DeliveryMode mode) {
+                return steam_transport_->send_queue_status(connection, mode);
+            },
             [this, connection](const int reason, std::string message) {
                 std::scoped_lock lock{pending_close_mutex_};
                 pending_transport_closes_.push_back(PendingTransportClose{
@@ -1606,6 +1616,14 @@ class Application::Impl final {
 
     bool activate_session(const HSteamNetConnection connection,
                           const std::shared_ptr<TunnelSession>& session) {
+        if (config_.connection_type == ConnectionType::both) {
+            const auto result = steam_transport_->enable_udp_send_lane(connection);
+            if (result != k_EResultOK) {
+                spdlog::warn("Steam rejected the separate UDP lane for connection {} (EResult {}). "
+                             "Using the shared send queue",
+                             connection, static_cast<int>(result));
+            }
+        }
         session->start();
         {
             std::scoped_lock lock{receive_sessions_mutex_};
@@ -1992,7 +2010,7 @@ class Application::Impl final {
         main_sleep_samples_ = {};
         next_diagnostics_sample_ = {};
         next_diagnostics_log_ = std::chrono::steady_clock::now() + diagnostics_log_interval;
-        diagnostics_logger_->info("Network latency diagnostics {} schema=4 unix_ms={}",
+        diagnostics_logger_->info("Network latency diagnostics {} schema=5 unix_ms={}",
                                   enabled ? "enabled" : "disabled", current_unix_ms());
         diagnostics_logger_->flush();
     }
@@ -2097,7 +2115,7 @@ class Application::Impl final {
             "UDP latency role={} peer={} connection={} unix_ms={} lobby={} relay={} remote_pop={} "
             "route={} steam_rtt_ms={} rtt_peak_ms={} steam_send_rate_Bps={} "
             "steam_local_quality_min_pct={} steam_remote_quality_min_pct={} "
-            "steam_send_queue_peak_ms={} steam_pending_unreliable_peak_B={} "
+            "steam_udp_queue={} steam_send_queue_peak_ms={} steam_pending_unreliable_peak_B={} "
             "udp_tx_datagrams={} udp_tx_B={} udp_rx_datagrams={} udp_rx_B={} socket_writes={} "
             "drop_not_ready={} drop_invalid_size={} drop_steam_queue_limit={} drop_steam_queue_delay={} "
             "drop_steam_rejected={} "
@@ -2108,7 +2126,8 @@ class Application::Impl final {
             pop_label(steam.remote_pop), steam.route,
             steam.rtt_ms ? std::to_string(*steam.rtt_ms) : "n/a", latency_ms(steam.rtt),
             steam.send_rate_bytes_per_second, quality_percent(steam.local_quality_min),
-            quality_percent(steam.remote_quality_min), latency_ms(steam.send_queue),
+            quality_percent(steam.remote_quality_min), steam.udp_queue_mode,
+            latency_ms(steam.udp_send_queue),
             steam.pending_unreliable_bytes_peak, udp.tx_datagrams, udp.tx_bytes, udp.rx_datagrams,
             udp.rx_bytes, udp.socket_write.count, drop(UdpDropReason::not_ready),
             drop(UdpDropReason::invalid_size), drop(UdpDropReason::steam_queue_limit),
@@ -2162,6 +2181,9 @@ class Application::Impl final {
                 samples.rtt.add(std::chrono::milliseconds{*stats->ping_ms});
             if (stats->send_queue_time)
                 samples.send_queue.add(*stats->send_queue_time);
+            if (stats->udp_send_queue_time)
+                samples.udp_send_queue.add(*stats->udp_send_queue_time);
+            samples.udp_queue_mode = stats->dedicated_udp_lane ? "dedicated" : "shared";
             samples.pending_bytes_peak = std::max(
                 samples.pending_bytes_peak,
                 stats->pending_reliable_bytes + stats->pending_unreliable_bytes);

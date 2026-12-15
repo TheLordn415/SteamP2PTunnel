@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <string_view>
@@ -9,6 +10,11 @@
 
 namespace steam_tunnel {
 namespace {
+
+constexpr std::uint16_t reliable_lane = 0;
+constexpr std::uint16_t udp_lane = 1;
+constexpr std::array lane_weights{std::uint16_t{1}, std::uint16_t{4}};
+constexpr std::size_t control_reserve = 64U * 1024U;
 
 struct MessageReleaser {
     void operator()(SteamNetworkingMessage_t* message) const noexcept {
@@ -25,12 +31,20 @@ std::size_t nonnegative_size(const int value) noexcept {
 }
 
 std::optional<std::chrono::microseconds> send_queue_wait(
-    const SteamNetConnectionRealTimeStatus_t& status) noexcept {
-    const auto wait = status.m_usecQueueTime;
+    const SteamNetworkingMicroseconds wait) noexcept {
     if (wait < 0 || wait == std::numeric_limits<SteamNetworkingMicroseconds>::max()) {
         return std::nullopt;
     }
     return std::chrono::microseconds{wait};
+}
+
+SteamNetworkingConfigValue_t send_buffer_config(const std::size_t queue_limit,
+                                                 const ConnectionType type) {
+    const auto udp_reserve = type == ConnectionType::both ? udp_lane_queue_limit(queue_limit) : 0U;
+    SteamNetworkingConfigValue_t buffer;
+    buffer.SetInt32(k_ESteamNetworkingConfig_SendBufferSize,
+                    static_cast<std::int32_t>(queue_limit + udp_reserve + control_reserve));
+    return buffer;
 }
 
 std::string render_pop(const SteamNetworkingPOPID pop) {
@@ -211,15 +225,12 @@ void SteamTransport::set_queue_limit(const std::size_t bytes) {
     queue_limit_bytes_ = bytes;
 }
 
-void SteamTransport::start_listener(const std::uint16_t virtual_port) {
+void SteamTransport::start_listener(const std::uint16_t virtual_port, const ConnectionType type) {
     if (listener_ != k_HSteamListenSocket_Invalid) {
         throw SteamTransportError("P2P listener is already active");
     }
     ensure_poll_group();
-    SteamNetworkingConfigValue_t buffer;
-    // Leave room for control frames even while the data queue is saturated.
-    buffer.SetInt32(k_ESteamNetworkingConfig_SendBufferSize,
-                    static_cast<std::int32_t>(queue_limit_bytes_ + 65536U));
+    const auto buffer = send_buffer_config(queue_limit_bytes_, type);
     listener_ = sockets_->CreateListenSocketP2P(static_cast<int>(virtual_port), 1, &buffer);
     if (listener_ == k_HSteamListenSocket_Invalid) {
         throw SteamTransportError("Failed to create the P2P listener");
@@ -227,7 +238,8 @@ void SteamTransport::start_listener(const std::uint16_t virtual_port) {
 }
 
 HSteamNetConnection SteamTransport::connect(const std::uint64_t remote_steam_id,
-                                            const std::uint16_t virtual_port) {
+                                            const std::uint16_t virtual_port,
+                                            const ConnectionType type) {
     if (remote_steam_id == 0U) {
         throw SteamTransportError("Remote SteamID must be nonzero");
     }
@@ -236,9 +248,7 @@ HSteamNetConnection SteamTransport::connect(const std::uint64_t remote_steam_id,
     SteamNetworkingIdentity identity;
     identity.Clear();
     identity.SetSteamID64(remote_steam_id);
-    SteamNetworkingConfigValue_t buffer;
-    buffer.SetInt32(k_ESteamNetworkingConfig_SendBufferSize,
-                    static_cast<std::int32_t>(queue_limit_bytes_ + 65536U));
+    const auto buffer = send_buffer_config(queue_limit_bytes_, type);
     const HSteamNetConnection connection =
         sockets_->ConnectP2P(identity, static_cast<int>(virtual_port), 1, &buffer);
     if (connection == k_HSteamNetConnection_Invalid) {
@@ -252,6 +262,21 @@ HSteamNetConnection SteamTransport::connect(const std::uint64_t remote_steam_id,
     return connection;
 }
 
+EResult SteamTransport::enable_udp_send_lane(const HSteamNetConnection connection) {
+    std::scoped_lock lock{mutex_};
+    const auto record = connections_.find(connection);
+    if (record == connections_.end())
+        return k_EResultNoConnection;
+    if (record->second.dedicated_udp_lane)
+        return k_EResultOK;
+
+    // Share time at the same priority so saturated UDP cannot starve reliable control frames.
+    const EResult result = sockets_->ConfigureConnectionLanes(
+        connection, static_cast<int>(lane_weights.size()), nullptr, lane_weights.data());
+    record->second.dedicated_udp_lane = result == k_EResultOK;
+    return result;
+}
+
 bool SteamTransport::enable_receive(const HSteamNetConnection connection) const {
     return sockets_->SetConnectionPollGroup(connection, poll_group_);
 }
@@ -259,19 +284,39 @@ bool SteamTransport::enable_receive(const HSteamNetConnection connection) const 
 SendOutcome SteamTransport::send(const HSteamNetConnection connection,
                                  const std::span<const std::byte> data,
                                  const DeliveryMode mode) const {
-    if (data.empty() || data.size() > std::numeric_limits<std::uint32_t>::max()) {
+    if (data.empty() || data.size() > k_cbMaxSteamNetworkingSocketsMessageSizeSend) {
         throw SteamTransportError("Outgoing Steam message size is invalid");
     }
+    bool dedicated_udp = false;
     {
         std::scoped_lock lock{mutex_};
-        if (!connections_.contains(connection)) {
+        const auto record = connections_.find(connection);
+        if (record == connections_.end()) {
             throw SteamTransportError("Cannot send through an unknown P2P connection");
         }
+        dedicated_udp = record->second.dedicated_udp_lane && mode == DeliveryMode::unreliable_no_delay;
     }
 
-    const EResult result = sockets_->SendMessageToConnection(
-        connection, data.data(), static_cast<std::uint32_t>(data.size()), steam_send_flags(mode),
-        nullptr);
+    EResult result;
+    if (dedicated_udp) {
+        auto* message = utils_->AllocateMessage(static_cast<int>(data.size()));
+        if (!message)
+            return SendOutcome::dropped;
+        std::memcpy(message->m_pData, data.data(), data.size());
+        message->m_conn = connection;
+        message->m_nFlags = steam_send_flags(mode);
+        message->m_idxLane = udp_lane;
+        int64 number{};
+        // Steam owns the message even on rejection.
+        sockets_->SendMessages(1, &message, &number, true);
+        if (number > 0)
+            return SendOutcome::queued;
+        result = number < 0 ? static_cast<EResult>(-number) : k_EResultFail;
+    } else {
+        result = sockets_->SendMessageToConnection(
+            connection, data.data(), static_cast<std::uint32_t>(data.size()), steam_send_flags(mode),
+            nullptr);
+    }
     if (const std::optional<SendOutcome> outcome = classify_steam_send_result(mode, result)) {
         return *outcome;
     }
@@ -341,31 +386,48 @@ TransportReceiveBatch SteamTransport::receive_messages(const std::size_t max_mes
     return result;
 }
 
-SendQueueStatus SteamTransport::send_queue_status(const HSteamNetConnection connection) const {
-    const auto status = realtime_status(connection);
-    if (!status) {
-        return {};
-    }
-    return {
-        .pending_bytes = nonnegative_size(status->m_cbPendingReliable) +
-                         nonnegative_size(status->m_cbPendingUnreliable),
-        .unacked_bytes = nonnegative_size(status->m_cbSentUnackedReliable),
-        .rate_bytes_per_second = std::max(status->m_nSendRateBytesPerSecond, 0),
-        .estimated_wait = send_queue_wait(*status),
+SendQueueStatus steam_send_queue_status(
+    const SteamNetConnectionRealTimeStatus_t& connection,
+    const std::optional<std::array<SteamNetConnectionRealTimeLaneStatus_t, 2>>& lanes,
+    const DeliveryMode mode) noexcept {
+    const auto read_status = [&](const auto& status) -> SendQueueStatus {
+        return {
+            .pending_bytes = nonnegative_size(status.m_cbPendingReliable) +
+                             nonnegative_size(status.m_cbPendingUnreliable),
+            .unacked_bytes = nonnegative_size(status.m_cbSentUnackedReliable),
+            .rate_bytes_per_second = std::max(connection.m_nSendRateBytesPerSecond, 0),
+            .estimated_wait = send_queue_wait(status.m_usecQueueTime),
+            .dedicated_udp_lane = lanes.has_value(),
+        };
     };
+    const auto lane = mode == DeliveryMode::unreliable_no_delay ? udp_lane : reliable_lane;
+    return lanes ? read_status((*lanes)[lane]) : read_status(connection);
 }
 
-std::optional<SteamNetConnectionRealTimeStatus_t>
+SendQueueStatus SteamTransport::send_queue_status(const HSteamNetConnection connection,
+                                                   const DeliveryMode mode) const {
+    const auto status = realtime_status(connection);
+    return status ? steam_send_queue_status(status->connection, status->lanes, mode)
+                  : SendQueueStatus{};
+}
+
+std::optional<SteamTransport::RealtimeStatus>
 SteamTransport::realtime_status(const HSteamNetConnection connection) const {
+    RealtimeStatus status;
     {
         std::scoped_lock lock{mutex_};
-        if (!connections_.contains(connection)) {
+        const auto record = connections_.find(connection);
+        if (record == connections_.end()) {
             return std::nullopt;
         }
+        if (record->second.dedicated_udp_lane)
+            status.lanes.emplace();
     }
 
-    SteamNetConnectionRealTimeStatus_t status{};
-    if (sockets_->GetConnectionRealTimeStatus(connection, &status, 0, nullptr) != k_EResultOK) {
+    const auto result = sockets_->GetConnectionRealTimeStatus(
+        connection, &status.connection, status.lanes ? static_cast<int>(status.lanes->size()) : 0,
+        status.lanes ? status.lanes->data() : nullptr);
+    if (result != k_EResultOK) {
         return std::nullopt;
     }
     return status;
@@ -377,7 +439,7 @@ SteamTransport::connection_statistics(const HSteamNetConnection connection) cons
     if (!realtime) {
         return std::nullopt;
     }
-    const auto& status = *realtime;
+    const auto& status = realtime->connection;
     SteamNetConnectionInfo_t info{};
     const bool has_info = sockets_->GetConnectionInfo(connection, &info);
     std::string_view route = "unknown";
@@ -402,7 +464,12 @@ SteamTransport::connection_statistics(const HSteamNetConnection connection) cons
         .outgoing_bytes_per_second = std::max(status.m_flOutBytesPerSec, 0.0F),
         .incoming_bytes_per_second = std::max(status.m_flInBytesPerSec, 0.0F),
         .send_rate_bytes_per_second = std::max(status.m_nSendRateBytesPerSecond, 0),
-        .send_queue_time = send_queue_wait(status),
+        .send_queue_time = steam_send_queue_status(status, realtime->lanes, DeliveryMode::reliable)
+                               .estimated_wait,
+        .udp_send_queue_time =
+            steam_send_queue_status(status, realtime->lanes, DeliveryMode::unreliable_no_delay)
+                .estimated_wait,
+        .dedicated_udp_lane = realtime->lanes.has_value(),
         .relay_pop = has_info ? render_pop(info.m_idPOPRelay) : std::string{},
         .remote_pop = has_info ? render_pop(info.m_idPOPRemote) : std::string{},
         .route = route,

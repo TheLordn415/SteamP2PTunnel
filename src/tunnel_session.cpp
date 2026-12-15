@@ -432,9 +432,16 @@ void TunnelSession::handle_tcp_close(const Frame& frame) {
 }
 
 void TunnelSession::handle_udp_datagram(Frame frame, const std::optional<IncomingTiming>& timing) {
-    if (!peer_ready_ || !supports_udp(options_.connection_type) ||
-        frame.channel_id != TunnelProtocol::udp_channel_id) {
+    if (!supports_udp(options_.connection_type) || frame.channel_id != TunnelProtocol::udp_channel_id) {
         protocol_violation("UDP datagram references an unavailable channel");
+        return;
+    }
+    if (!peer_ready_) {
+        // In BOTH, a datagram can overtake the Host's reliable session-open response.
+        if (options_.role == SessionRole::client && options_.connection_type == ConnectionType::both)
+            record_udp_drop(UdpDropReason::not_ready);
+        else
+            protocol_violation("UDP datagram references an unavailable channel");
         return;
     }
     UdpForwarder::WriteTimingHandler write_timing;
@@ -604,7 +611,7 @@ void TunnelSession::begin_tcp_read() {
 
     SendQueueStatus queue;
     try {
-        queue = send_queue_handler_();
+        queue = send_queue_handler_(DeliveryMode::reliable);
     } catch (const std::exception& error) {
         terminate(std::string{"Cannot inspect Steam send queue: "} + error.what(), true);
         return;
@@ -949,10 +956,13 @@ void TunnelSession::send_udp_datagram(std::vector<std::byte> datagram,
         timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const auto size = datagram.size();
     try {
-        const auto queue = send_queue_handler_();
+        const auto queue = send_queue_handler_(DeliveryMode::unreliable_no_delay);
+        const auto queue_limit = queue.dedicated_udp_lane
+                                     ? udp_lane_queue_limit(options_.queue_limit_bytes)
+                                     : options_.queue_limit_bytes;
         const auto buffered = queue.buffered_bytes();
         if (size + TunnelProtocol::header_size >
-            options_.queue_limit_bytes - std::min(buffered, options_.queue_limit_bytes)) {
+            queue_limit - std::min(buffered, queue_limit)) {
             record_udp_drop(UdpDropReason::steam_queue_limit);
             return;
         }
@@ -1001,7 +1011,7 @@ bool TunnelSession::send_data(std::vector<std::byte> payload) {
         batch_timing_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const auto payload_size = payload.size();
     try {
-        const auto pending = send_queue_handler_().buffered_bytes();
+        const auto pending = send_queue_handler_(DeliveryMode::reliable).buffered_bytes();
         if (payload.size() + TunnelProtocol::header_size >
             options_.queue_limit_bytes - std::min(pending, options_.queue_limit_bytes)) {
             close_stream(close_queue_overflow, "Steam send queue limit exceeded", true);

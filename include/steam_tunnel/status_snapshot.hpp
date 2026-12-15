@@ -38,6 +38,7 @@ struct PlayerStatus {
     std::optional<float> remote_connection_quality;
     std::optional<std::size_t> pending_reliable_bytes;
     std::optional<std::size_t> pending_unreliable_bytes;
+    std::optional<std::size_t> send_queue_limit_bytes;
     std::optional<float> outgoing_bytes_per_second;
     std::optional<float> incoming_bytes_per_second;
     std::optional<std::string> relay_pop;
